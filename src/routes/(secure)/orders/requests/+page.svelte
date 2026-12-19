@@ -3,8 +3,7 @@
 	import { enhance } from "$app/forms";
 	import RequestForm from "$lib/components/orders/RequestForm.svelte";
 	import RequestRow from "$lib/components/orders/RequestRow.svelte";
-	import { shortDate } from "$lib/orders/format";
-	import { daysBetween, ago } from "$lib/orders/format";
+	import { ago, daysBetween, shortDate } from "$lib/orders/format";
 	import { STATUS_BADGES } from "$lib/orders/status";
 	import type { ShownStatus } from "$lib/orders/types";
 	import type { PageProps } from "./$types";
@@ -33,6 +32,7 @@
 		parts={data.parts}
 		today={data.today}
 		notice={added?.notice ?? ""}
+		noticeId={added?.added ?? ""}
 		values={refused?.values ?? null}
 		errors={refused?.errors ?? null}
 		message={refused?.message ?? ""}
@@ -102,6 +102,7 @@
 								{#if data.isAdmin}
 									<form method="POST" action="?/undo" use:enhance>
 										<input type="hidden" name="id" value={o.id} />
+										<input type="hidden" name="seen" value={o.seen} />
 										<button
 											type="submit"
 											class="btn btn-outline-secondary btn-sm"

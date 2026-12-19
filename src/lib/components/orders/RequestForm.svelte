@@ -12,12 +12,22 @@
 		today: string;
 		/** "Added “x”." after a request was added. */
 		notice?: string;
+		/** Changes with every request added, so the same words show the notice again. */
+		noticeId?: string;
 		/** What the person typed, kept when the server refused it. */
 		values?: { item: string; qty: string; vendor: string; part: string } | null;
 		errors?: { item?: string; qty?: string } | null;
 		message?: string;
 	}
-	let { parts, today, notice = "", values = null, errors = null, message = "" }: Props = $props();
+	let {
+		parts,
+		today,
+		notice = "",
+		noticeId = "",
+		values = null,
+		errors = null,
+		message = ""
+	}: Props = $props();
 
 	const QTY = /^[1-9]\d{0,3}$/;
 
@@ -33,6 +43,7 @@
 		ready = true;
 	});
 	$effect(() => {
+		noticeId;
 		notice;
 		typed = false;
 	});

@@ -87,9 +87,17 @@ describe("RequestForm", () => {
 		expect(screen.getByText("Enter 1 or more.")).toBeInTheDocument();
 		cleanup();
 
-		show({ notice: "Added “gears”." });
+		const { rerender } = show({ notice: "Added “gears”.", noticeId: "a" });
 		expect(screen.getByRole("status")).toHaveTextContent("Added “gears”.");
 		await type("What do you need?", "x");
 		expect(screen.queryByRole("status")).toBeNull();
+		// The same item again is a new request, so the notice comes back.
+		await rerender({
+			parts: FIXTURE_PARTS,
+			today: FIXTURE_TODAY,
+			notice: "Added “gears”.",
+			noticeId: "b"
+		});
+		expect(screen.getByRole("status")).toHaveTextContent("Added “gears”.");
 	});
 });

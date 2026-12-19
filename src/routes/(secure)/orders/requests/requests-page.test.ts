@@ -33,7 +33,8 @@ const ordered: OrderedView = {
 	day: "2026-12-16",
 	status: "Placed",
 	where: "McMaster-Carr, order S-1017",
-	note: "Ordered Dec 17"
+	note: "Ordered Dec 17",
+	seen: "o1:locknut"
 };
 const show = (over: object = {}, form: object | null = null) =>
 	render(Page, {

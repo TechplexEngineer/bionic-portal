@@ -54,9 +54,15 @@ export type OrderedView = {
 	status: string;
 	where: string;
 	note: string;
+	/** What the Undo button answers for: the hand mark or the matched lines. */
+	seen: string;
 };
 
 const ORDERED_SHOWN = 30;
+
+/** Stands for why a request counts as ordered, so Undo can tell the admin's view is out of date. */
+const seenOf = (r: Row, m: RequestMatch | undefined) =>
+	r.markedBy !== null ? `hand:${r.markedBy}` : (m?.orders ?? []).map((o) => o.lineKey).join("|");
 /** D1 allows 100 bound values in a statement. */
 const CHUNK = 90;
 
@@ -186,6 +192,7 @@ export async function loadRequests(
 	);
 	const ordered = finished.map((r): OrderedView => {
 		const base = {
+			seen: seenOf(r, matches.get(r.id)),
 			id: r.id,
 			item: r.item,
 			qty: r.qty,
@@ -402,6 +409,10 @@ export async function markOrdered(
 	adminName: string,
 	now: Date = new Date()
 ): Promise<Outcome> {
+	const state = await readState(db);
+	const row = state.rows.find((r) => r.id === id);
+	if (!row) return { ok: false, ...gone };
+	if (state.done(row)) return { ok: false, ...finished };
 	const changed = await db
 		.update(partRequests)
 		.set({ markedBy: adminName, markedAt: now })
@@ -426,6 +437,9 @@ const changedSuggestion: Failure = {
 	message: "That suggestion has changed. Reload to see it."
 };
 
+const notRejected = (lineKey: string) =>
+	sql`not exists (select 1 from json_each(${partRequests.rejectedLines}) where value = ${lineKey})`;
+
 export async function confirmSuggestion(
 	db: DbInstance,
 	id: string,
@@ -441,7 +455,16 @@ export async function confirmSuggestion(
 			vendor: found.vendor || found.row.vendor
 		})
 		.where(
-			and(eq(partRequests.id, id), isNull(partRequests.removedAt), isNull(partRequests.markedBy))
+			and(
+				eq(partRequests.id, id),
+				isNull(partRequests.removedAt),
+				isNull(partRequests.markedBy),
+				// Still the line read above; a confirmed line that vanished may be guessed again.
+				found.row.confirmedLine === null
+					? isNull(partRequests.confirmedLine)
+					: eq(partRequests.confirmedLine, found.row.confirmedLine),
+				notRejected(lineKey)
+			)
 		)
 		.returning({ id: partRequests.id });
 	return changed.length ? { ok: true } : { ok: false, ...changedSuggestion };
@@ -462,7 +485,7 @@ export async function rejectSuggestion(
 				eq(partRequests.id, id),
 				isNull(partRequests.removedAt),
 				isNull(partRequests.markedBy),
-				sql`not exists (select 1 from json_each(${partRequests.rejectedLines}) where value = ${lineKey})`
+				notRejected(lineKey)
 			)
 		)
 		.returning({ id: partRequests.id });
@@ -470,12 +493,15 @@ export async function rejectSuggestion(
 }
 
 /** Takes a request back out of Ordered. The lines that filled it never match it again. */
-export async function undoOrdered(db: DbInstance, id: string): Promise<Outcome> {
+export async function undoOrdered(db: DbInstance, id: string, seen: string): Promise<Outcome> {
 	const state = await readState(db);
 	const row = state.rows.find((r) => r.id === id);
 	const lines = (state.matches.get(id)?.orders ?? []).map((o) => o.lineKey);
 	if (!row || !state.done(row)) {
 		return { ok: false, status: 409, message: "This request is not marked ordered any more." };
+	}
+	if (seenOf(row, state.matches.get(id)) !== seen) {
+		return { ok: false, status: 409, message: "This request just changed. Reload to see it." };
 	}
 	const rejected = [...new Set([...row.rejectedLines, ...lines])];
 	const changed = await db

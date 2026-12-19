@@ -88,7 +88,7 @@ describe("adding", () => {
 				requested_by_name: "Alex"
 			})
 		);
-		expect(result).toEqual({ notice: "Added “blue threadlocker”." });
+		expect(result).toMatchObject({ notice: "Added “blue threadlocker”." });
 		const [row] = await rows();
 		expect(row).toMatchObject({
 			item: "blue threadlocker",
@@ -336,7 +336,8 @@ describe("ordering", () => {
 			where: "Marked by Jo Tester",
 			note: "No order email"
 		});
-		expect(await actions.undo(event(admin, { id }))).toEqual({ undone: id });
+		const seen = (await view(admin)).ordered[0].seen;
+		expect(await actions.undo(event(admin, { id, seen }))).toEqual({ undone: id });
 		expect((await rows())[0]).toMatchObject({ markedBy: null, markedAt: null });
 		expect((await view(admin)).waiting.map((w) => w.id)).toEqual([id]);
 	});
@@ -346,7 +347,8 @@ describe("ordering", () => {
 		const id = await ask(admin, { ...wcp(), qty: "1" });
 		const first = await buy("West Coast Products", "WCP-S060", 1);
 		expect((await view(admin)).ordered.map((o) => o.id)).toEqual([id]);
-		expect(await actions.undo(event(admin, { id }))).toEqual({ undone: id });
+		const seen = (await view(admin)).ordered[0].seen;
+		expect(await actions.undo(event(admin, { id, seen }))).toEqual({ undone: id });
 		expect((await rows())[0].rejectedLines).toEqual([`${first}:wcps060`]);
 		expect((await view(admin)).waiting.map((w) => w.id)).toEqual([id]);
 		await buy("West Coast Products", "WCP-S060", 1);
@@ -357,7 +359,56 @@ describe("ordering", () => {
 	it("refuses to undo a request that is not ordered", async () => {
 		const admin = person("admin");
 		const id = await ask(admin, { item: "tape", qty: "1" });
-		expect(status(await actions.undo(event(admin, { id })))).toBe(409);
+		expect(status(await actions.undo(event(admin, { id, seen: "" })))).toBe(409);
+	});
+
+	it("refuses an undo that does not match what the admin saw, and changes nothing", async () => {
+		const admin = person("admin");
+		const id = await ask(admin, { ...wcp(), qty: "1" });
+		await buy("West Coast Products", "WCP-S060", 1);
+		const stale = (await view(admin)).ordered[0].seen;
+		await actions.undo(event(admin, { id, seen: stale }));
+		await buy("West Coast Products", "WCP-S060", 1);
+		const before = await rows();
+		const result = await actions.undo(event(admin, { id, seen: stale }));
+		expect(status(result)).toBe(409);
+		expect(failed(result)).toBe("This request just changed. Reload to see it.");
+		expect(await rows()).toEqual(before);
+		expect((await view(admin)).ordered.map((o) => o.id)).toEqual([id]);
+	});
+
+	it("refuses to mark a request that orders already fill", async () => {
+		const admin = person("admin");
+		const id = await ask(admin, { ...wcp(), qty: "1" });
+		await buy("West Coast Products", "WCP-S060", 1);
+		expect(status(await actions.mark(event(admin, { id })))).toBe(409);
+		expect((await rows())[0].markedBy).toBeNull();
+	});
+
+	it("still counts a request whose confirmed line was moved to the order it was merged into", async () => {
+		const admin = person("admin");
+		const id = await ask(admin, { item: "gearbox", qty: "1" });
+		const kept = await buy("AndyMark", "am-9", 1, "2026-12-18", "Gearbox");
+		await db
+			.update(table.partRequests)
+			.set({ confirmedLine: `${kept}:am9` })
+			.where(eq(table.partRequests.id, id));
+		expect((await view(admin)).ordered.map((o) => o.id)).toEqual([id]);
+	});
+
+	it("puts a request back to waiting when the order it was confirmed to lost its items", async () => {
+		const admin = person("admin");
+		const id = await ask(admin, { item: "gearbox", qty: "1" });
+		const order = await buy("AndyMark", "am-9", 1, "2026-12-18", "Gearbox");
+		await db
+			.update(table.partRequests)
+			.set({ confirmedLine: `${order}:am9` })
+			.where(eq(table.partRequests.id, id));
+		expect((await view(admin)).ordered).toHaveLength(1);
+		await db.delete(table.orderItems).where(eq(table.orderItems.orderId, order));
+		const after = await view(admin);
+		expect(after.ordered).toEqual([]);
+		expect(after.waiting.map((w) => w.id)).toEqual([id]);
 	});
 
 	it("frees the quantity of a removed request", async () => {
@@ -445,6 +496,16 @@ describe("suggestions", () => {
 		expect(await maybe(admin)).toBeNull();
 		expect(status(await actions.reject(event(admin, { id, line })))).toBe(409);
 		expect((await rows())[0].rejectedLines).toEqual([line]);
+	});
+
+	it("refuses to confirm a line that was rejected meanwhile", async () => {
+		const admin = person("admin");
+		const id = await ask2(admin);
+		await buy("REV Robotics", "REV-S652", 2, "2026-12-18", "NEO Vortex brushless motor");
+		const line = (await maybe(admin))!.lineKey;
+		await actions.reject(event(admin, { id, line }));
+		expect(status(await actions.confirm(event(admin, { id, line })))).toBe(409);
+		expect((await rows())[0]).toMatchObject({ confirmedLine: null, rejectedLines: [line] });
 	});
 
 	it("shows the suggestion to everyone but lets only an admin answer", async () => {

@@ -59,12 +59,12 @@ export const actions = {
 			return fail(400, { values, errors: checked.errors, message: firstError(checked.errors) });
 		}
 		// The requester is the signed-in person, whatever the form says.
-		await addRequest(
+		const added = await addRequest(
 			locals.db,
 			{ id: user.id, name: await displayName(locals.db, user) },
 			checked.fields
 		);
-		return { notice: `Added “${checked.fields.item}”.` };
+		return { notice: `Added “${checked.fields.item}”.`, added };
 	},
 	edit: async ({ locals, request }) => {
 		const user = requireOrdersUser(locals);
@@ -124,8 +124,9 @@ export const actions = {
 	},
 	undo: async ({ locals, request }) => {
 		requireOrdersAdmin(locals);
-		const id = (await read(request)).text("id");
-		const result = await undoOrdered(locals.db, id);
+		const { text } = await read(request);
+		const id = text("id");
+		const result = await undoOrdered(locals.db, id, text("seen"));
 		return result.ok ? { undone: id } : problem(id, result);
 	}
 } satisfies Actions;
