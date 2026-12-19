@@ -70,6 +70,26 @@ export const vendorKey = (s: string): string => {
 	return words.join("");
 };
 
+/** Words that say what kind of business a vendor is, not which one. */
+const GENERIC_WORDS = new Set([
+	...COMPANY_ENDINGS,
+	...["com", "net", "org", "io", "store", "shop", "online", "supply", "usa", "us"],
+	...["robotics", "products", "electronics", "industries"]
+]);
+
+/** The same vendor written shorter or longer: "Amazon.com" and "Amazon", "REV" and "REV Robotics". */
+export const isSameVendor = (a: string, b: string): boolean => {
+	const words = (s: string) =>
+		(s.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter((w) => w !== "the");
+	const adds = (long: string[], short: string[]) =>
+		long.some(
+			(_, n) =>
+				long.slice(0, n + 1).join("") === short.join("") &&
+				long.slice(n + 1).every((w) => GENERIC_WORDS.has(w))
+		);
+	return vendorKey(a) === vendorKey(b) || adds(words(a), words(b)) || adds(words(b), words(a));
+};
+
 /** One order is one vendor plus one order number, ignoring case and punctuation. */
 export const orderKey = (vendor: string, number: string | null): string | null => {
 	const n = compactKey(number ?? "");

@@ -84,6 +84,7 @@ CREATE TABLE `order_emails` (
 	`attempts` integer DEFAULT 0 NOT NULL,
 	`claimed_at` integer,
 	`reviewed_by` text,
+	`reviewed_at` integer,
 	`version` integer DEFAULT 1 NOT NULL,
 	`created_at` integer NOT NULL
 );

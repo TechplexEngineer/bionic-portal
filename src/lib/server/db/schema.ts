@@ -667,6 +667,8 @@ export const orderEmails = sqliteTable(
 		attempts: integer("attempts").notNull().default(0),
 		claimedAt: integer("claimed_at", { mode: "timestamp_ms" }),
 		reviewedBy: text("reviewed_by"),
+		/** When an admin last saved it; the latest decision about an order wins. */
+		reviewedAt: integer("reviewed_at", { mode: "timestamp_ms" }),
 		version: integer("version").notNull().default(1),
 		createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull()
 	},

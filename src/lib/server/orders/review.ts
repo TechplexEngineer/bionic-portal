@@ -470,6 +470,7 @@ async function whileHeld(
 					items: r.items.map((i) => ({ ...i, flag: "" }))
 				})),
 				reviewedBy: admin,
+				reviewedAt: new Date(),
 				...(order ? { vendorId: order.vendorId } : {}),
 				claimedAt: null,
 				version: sql`${orderEmails.version} + 1`
@@ -558,6 +559,20 @@ const OTHER_UNCLEAR = refuse(
 );
 const NOTHING_READ = refuse(400, "There is nothing to use yet. Enter the order by hand.");
 
+/**
+ * The orders in an email that the admin was not shown the details of, under their sender's name; null
+ * when one of them needs a look first.
+ */
+async function clearOthers(db: DbInstance, email: Email, others: Reading[]) {
+	const vendors = await db.select().from(orderVendors);
+	const { readings, doubt } = settleVendor(others, senderVendor(email, vendors), vendors);
+	return doubt || (await findDoubt(db, readings)) ? null : readings;
+}
+
+/** `readings` with `others` replaced by `settled`, in the same order. */
+const withSettled = (readings: Reading[], others: Reading[], settled: Reading[]) =>
+	readings.map((r) => settled[others.indexOf(r)] ?? r);
+
 /** Uses the email as it was read, also where the order says something else. */
 export async function updateFromEmail(
 	db: DbInstance,
@@ -576,14 +591,16 @@ export async function updateFromEmail(
 		const { conflicts, others } = await compareOrders(db, email, readings);
 		if (!allConfirmed(conflicts, confirmed)) return differs(conflicts);
 		// The admin was shown the orders in conflict, not what is wrong with the others.
-		if (await findDoubt(db, others)) return OTHER_UNCLEAR;
-		const done = await applyCompared(db, email, readings, confirmed);
+		const settled = await clearOthers(db, email, others);
+		if (!settled) return OTHER_UNCLEAR;
+		const used = withSettled(readings, others, settled);
+		const done = await applyCompared(db, email, used, confirmed);
 		if (!done.ok) return done;
 		return {
 			ok: true,
 			status: "Reviewed",
 			result: done.applied.result,
-			store: { readings, orderIds: done.applied.orderIds }
+			store: { readings: used, orderIds: done.applied.orderIds }
 		};
 	});
 }
@@ -594,11 +611,12 @@ export async function keepAsIs(db: DbInstance, request: ReviewRequest): Promise<
 		const { readings } = email;
 		const { conflicts, targets, others } = await compareOrders(db, email, readings);
 		if (!conflicts.length && !others.length) return NOTHING_READ;
+		const settled = await clearOthers(db, email, others);
+		if (!settled) return OTHER_UNCLEAR;
 		const done: Applied[] = [];
 		if (others.length) {
-			if (await findDoubt(db, others)) return OTHER_UNCLEAR;
 			const sender = { id: email.id, fromAddress: await vendorSender(db, email) };
-			const applied = await applyReadings(db, sender, others, "fill");
+			const applied = await applyReadings(db, sender, settled, "fill");
 			if (applied.doubt) return OTHER_UNCLEAR;
 			done.push(applied);
 		}
@@ -608,7 +626,10 @@ export async function keepAsIs(db: DbInstance, request: ReviewRequest): Promise<
 			ok: true,
 			status: "Reviewed",
 			result: done.map((d) => d.result).join(". "),
-			store: { readings, orderIds: done.flatMap((d) => d.orderIds) }
+			store: {
+				readings: withSettled(readings, others, settled),
+				orderIds: done.flatMap((d) => d.orderIds)
+			}
 		};
 	});
 }

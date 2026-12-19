@@ -214,13 +214,32 @@ describe("filling", () => {
 		expect((await onlyOrder()).status).toBe("Delivered");
 		await apply([shipping({ delivered: true, parcels: [{ ...UPS, trackingNumber: "1Z2" }] })]);
 		expect((await onlyOrder()).status).toBe("Delivered");
-		const { did } = await apply([shipping({ parcels: [FEDEX] })]);
+		const recent = await addEmail();
+		await db.update(table.orderEmails).set({ receivedAt: new Date() });
+		const { did } = await apply([shipping({ parcels: [FEDEX] })], "fill", recent);
 		expect(did).toEqual(["Added the FedEx tracking number"]);
 		expect((await onlyOrder()).status).toBe("Shipped");
 
 		await db.update(table.orders).set({ status: "Delivered", arrivedBy: "Maya" });
 		await apply([shipping({ parcels: [{ carrier: "USPS", trackingNumber: "9400" }] })]);
 		expect(await onlyOrder()).toMatchObject({ status: "Delivered", arrivedBy: "Maya" });
+	});
+
+	it("doesn't reopen a Delivered order for an email from before the tracking window", async () => {
+		const from = async (days: number) => {
+			const { id, fromAddress } = await addEmail();
+			const receivedAt = new Date(Date.now() - days * 864e5);
+			await db.update(table.orderEmails).set({ receivedAt }).where(eq(table.orderEmails.id, id));
+			return { id, fromAddress };
+		};
+		await apply([confirmation({ parcels: [UPS] })]);
+		await apply([shipping({ delivered: true })]);
+		await apply([shipping({ parcels: [FEDEX] })], "fill", await from(50));
+		const order = await onlyOrder();
+		expect([order.status, order.parcels.length]).toEqual(["Delivered", 2]);
+		const usps = { carrier: "USPS", trackingNumber: "9400" };
+		await apply([shipping({ parcels: [usps] })], "fill", await from(40));
+		expect((await onlyOrder()).status).toBe("Shipped");
 	});
 
 	it("fills blanks only", async () => {
@@ -1081,7 +1100,11 @@ describe("what an order keeps when an email leaves it", () => {
 		const receive = (id: string, day: number, status = "Read") =>
 			db
 				.update(table.orderEmails)
-				.set({ receivedAt: new Date(Date.UTC(2026, 11, day)), status })
+				.set({
+					receivedAt: new Date(Date.UTC(2026, 11, day)),
+					status,
+					reviewedAt: status === "Corrected" ? now : null
+				})
 				.where(eq(table.orderEmails.id, id));
 		const wrong = confirmation({
 			orderDate: "2026-11-01",

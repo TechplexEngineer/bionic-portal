@@ -4,12 +4,11 @@ import type { DbInstance } from "$lib/server/db";
 import { orderParcels, orders } from "$lib/server/db/schema";
 import { localDate } from "$lib/orders/format";
 import { compactKey } from "$lib/orders/text";
-import { onOrAfter } from "./orderDay";
+import { onOrAfter, trackedSince } from "./orderDay";
 
 const API = "https://api.easypost.com/v2/trackers";
 const TIMEOUT_MS = 10_000;
 const MAX_ATTEMPTS = 5;
-const REGISTER_WINDOW_DAYS = 45;
 /** Nothing more will happen to these: delivered, going back, lost or called off. */
 const FINISHED = ["delivered", "return_to_sender", "failure", "cancelled"];
 const SIGNATURE_PREFIX = "hmac-sha256-hex=";
@@ -154,6 +153,7 @@ export async function saveTracker(db: DbInstance, tracker: Tracker): Promise<num
 			id: orderParcels.id,
 			orderId: orderParcels.orderId,
 			carrier: orderParcels.carrier,
+			status: orderParcels.status,
 			carrierUpdatedAt: orderParcels.carrierUpdatedAt
 		})
 		.from(orderParcels)
@@ -192,7 +192,9 @@ export async function saveTracker(db: DbInstance, tracker: Tracker): Promise<num
 			.returning({ id: orderParcels.id });
 		if (rows.length > 0) {
 			changed++;
-			const isNew = parcel.carrierUpdatedAt === null && !isDelivered;
+			// An email may have said it was delivered before the carrier said anything.
+			const isNew =
+				parcel.carrierUpdatedAt === null && parcel.status !== "delivered" && !isDelivered;
 			changedOrders.set(parcel.orderId, isNew || (changedOrders.get(parcel.orderId) ?? false));
 		}
 	}
@@ -235,11 +237,6 @@ async function recomputeOrder(db: DbInstance, orderId: string, isNew: boolean): 
 	throw new Error("The order kept changing.");
 }
 
-const cutoffDay = (today: string, days: number): string => {
-	const [y, m, d] = today.split("-").map(Number);
-	return new Date(Date.UTC(y, m - 1, d - days)).toISOString().slice(0, 10);
-};
-
 /** Registers new tracking numbers with EasyPost. One failure counts an attempt and never stops the rest. */
 export async function registerParcels(
 	db: DbInstance,
@@ -261,7 +258,7 @@ export async function registerParcels(
 				sql`${orderParcels.easypostId} is null`,
 				ne(orderParcels.status, "delivered"),
 				lt(orderParcels.registerAttempts, MAX_ATTEMPTS),
-				onOrAfter(cutoffDay(today, REGISTER_WINDOW_DAYS))
+				onOrAfter(trackedSince(today))
 			)
 		)
 		.orderBy(asc(orderParcels.createdAt))

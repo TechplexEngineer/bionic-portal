@@ -4,7 +4,7 @@ import type { DbInstance } from "$lib/server/db";
 import * as table from "$lib/server/db/schema";
 import { applyReadings } from "./apply";
 import { saveConnection } from "./gmail";
-import { loadEmail } from "./review";
+import { loadEmail, saveReview } from "./review";
 import { lastChecked, processEmail, syncOrders, type SyncDeps } from "./sync";
 import { createTestDb } from "./testDb";
 
@@ -730,7 +730,14 @@ describe("processEmail", () => {
 	it("uses the known vendor's name for its own sender, so one order stays one", async () => {
 		const vendor = await addVendor("REV Robotics", "revrobotics.com", "");
 		await processEmail(deps, (await addEmail()).id);
-		for (const name of ["REV", "", "UPS"]) {
+		for (const name of [
+			"REV",
+			"",
+			"UPS",
+			"Rev Robotics, LLC",
+			"The REV Robotics Store",
+			"REVrobotics.com"
+		]) {
 			reply = () => [answer("S-1", { vendor: name })];
 			const { id } = await addEmail();
 			expect(await processEmail(deps, id)).toBe("Read");
@@ -744,6 +751,39 @@ describe("processEmail", () => {
 		expect(await processEmail(deps, id)).toBe("Read");
 		expect(await orders()).toMatchObject([{ vendorId: vendor.id, orderNumber: "S-1" }]);
 		expect(await db.select().from(table.orderVendors)).toHaveLength(1);
+	});
+
+	it("doesn't file a new vendor's order under the vendor that shares its sender", async () => {
+		const fromAddress = "no-reply@shipstation.com";
+		reply = () => [answer("S-1", { vendor: "Swyft" })];
+		expect(await processEmail(deps, (await addEmail({ fromAddress })).id)).toBe("Read");
+		const named = async (vendor: string, number: string) => {
+			reply = () => [answer(number, { vendor })];
+			const { id } = await addEmail({ fromAddress });
+			expect(await processEmail(deps, id)).toBe("Needs review");
+			return reload(id);
+		};
+		const held = await named("Thrifty Bot", "S-2");
+		expect(held.reason).toBe(
+			"This email comes from Swyft, but it names Thrifty Bot as the vendor. Check the vendor, then save."
+		);
+		expect(await orders()).toHaveLength(1);
+
+		const { id, version, readings } = held;
+		expect(await saveReview(db, { emailId: id, version, admin: "Jo", readings })).toMatchObject({
+			ok: true
+		});
+		const vendors = await db.select().from(table.orderVendors);
+		expect(vendors.map((v) => [v.name, v.emailSources])).toEqual([
+			["Swyft", "shipstation.com"],
+			["Thrifty Bot", ""]
+		]);
+		const saved = await reload(id);
+		expect(saved).toMatchObject({ vendorId: vendors[1].id, readings: [{ vendor: "Thrifty Bot" }] });
+		expect((await orders()).map((o) => o.vendorId).sort()).toEqual(vendors.map((v) => v.id).sort());
+		// Beginning alike is not enough, and neither is being known by now.
+		await named("Swyft Bearings", "S-3");
+		await named("Thrifty Bot", "S-4");
 	});
 
 	it("holds an email that names another known vendor than its sender", async () => {

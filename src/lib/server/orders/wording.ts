@@ -60,3 +60,7 @@ export const historyLine = (before: string | null, did: string[]): string => {
 		.filter((d) => !history || (d !== NOTHING_NEW && !history.includes(lowerFirst(d))))
 		.reduce((all, d) => (all ? `${all}, ${lowerFirst(d)}` : d), history);
 };
+
+/** Whether the last thing an email did was to leave the order alone. */
+export const wasKept = (did: string): boolean =>
+	did.endsWith(KEPT) || did.endsWith(lowerFirst(KEPT));

@@ -4,7 +4,7 @@ import { orderParcels, orders, partRequests } from "$lib/server/db/schema";
 import { localDate, shortDate, today as newYorkToday } from "$lib/orders/format";
 import { readLink, WCP } from "$lib/orders/links";
 import {
-	lineKeys,
+	orderLines,
 	matchRequests,
 	type OrderInput,
 	type RequestInput,
@@ -436,10 +436,8 @@ async function currentSuggestion(db: DbInstance, id: string, lineKey: string) {
 	const maybe = state.matches.get(id)?.maybe;
 	if (!row || row.markedBy !== null || !maybe || maybe.lineKey !== lineKey) return null;
 	const order = state.orders.find((o) => o.id === maybe.orderId);
-	const keys = (order?.lines ?? [])
-		.map((line) => lineKeys(maybe.orderId, line))
-		.filter(([key]) => key === lineKey);
-	return { row, maybe, vendor: order?.vendor ?? "", keys: [...new Set(keys.flat())] };
+	const line = order && orderLines(order).find((l) => l.saved.includes(lineKey));
+	return { row, maybe, vendor: order?.vendor ?? "", keys: line?.saved ?? [lineKey] };
 }
 
 const changedSuggestion: Failure = {

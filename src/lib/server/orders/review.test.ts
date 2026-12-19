@@ -387,6 +387,56 @@ describe("saveReview", () => {
 		});
 	});
 
+	it("lets the latest decision win when another email leaves the order", async () => {
+		const qty = (n: number) => reading({ items: [item("Timing belt", n)], totalCents: n * 1000 });
+		const later = () => new Promise((done) => setTimeout(done, 5));
+		// C, the newest, is in the way of an order that should go by what a person chose last.
+		const a = await addRead([qty(2)]);
+		const c = await addRead([qty(2)]);
+		await saveReview(db, ask(a, { readings: [qty(3)] }));
+		await later();
+		const b = await addEmail("Needs review", [qty(5)]);
+		const asked = await updateFromEmail(db, ask(b));
+		expect(await updateFromEmail(db, ask(b, { confirmed: shownOf(asked) }))).toMatchObject({
+			ok: true
+		});
+		expect((await email(b)).reviewedAt).toBeInstanceOf(Date);
+		await later();
+		const kept = await addEmail("Needs review", [qty(7)]);
+		expect(await keepAsIs(db, ask(kept))).toMatchObject({ ok: true });
+		await addRead([qty(5)]);
+		expect(await saveReview(db, ask(c, { readings: [NONE] }))).toMatchObject({ ok: true });
+		expect(await items()).toEqual([["Timing belt", 5, 1000]]);
+
+		await later();
+		const { version } = await email(a);
+		const again = { ...ask(a, { readings: [qty(4)] }), version };
+		const shown = await saveReview(db, again);
+		if (!shown.ok) await saveReview(db, { ...again, confirmed: shownOf(shown) });
+		await saveReview(db, { ...ask(b, { readings: [NONE] }), version: 2 });
+		expect(await items()).toEqual([["Timing belt", 4, 1000]]);
+	});
+
+	it("doesn't count an email as a decision when the order it was used for was kept", async () => {
+		const qty = (n: number) => reading({ items: [item("Timing belt", n)], totalCents: n * 1000 });
+		const kept = await addRead([qty(2)]);
+		const a = await addRead([qty(2)]);
+		const c = await addRead([qty(2)]);
+		await saveReview(db, ask(a, { readings: [qty(3)] }));
+		await new Promise((done) => setTimeout(done, 5));
+		await db
+			.update(table.orderEmails)
+			.set({ status: "Needs review" })
+			.where(eq(table.orderEmails.id, kept));
+		expect(await keepAsIs(db, ask(kept))).toMatchObject({ ok: true });
+		await saveReview(db, ask(c, { readings: [NONE] }));
+		expect(await items()).toEqual([["Timing belt", 3, 1000]]);
+		expect((await links()).find((l) => l.emailId === kept)).toMatchObject({
+			did: "Created the order with 1 item, kept the order as it was",
+			applied: true
+		});
+	});
+
 	it("does not mark the email as done when applying fails", async () => {
 		const id = await addEmail("Needs review", [reading({ totalCents: 1 })]);
 		const before = await email(id);
@@ -542,6 +592,25 @@ describe("a disagreeing email", () => {
 			await updateFromEmail(db, ask(id, { confirmed: shownOf({ conflicts } as never) }))
 		).toMatchObject({ ok: true });
 		expect(await allOrders()).toHaveLength(2);
+	});
+
+	it("is refused while another order names a different vendor than the sender", async () => {
+		await addRead([reading()]);
+		const other = (vendor: string) => reading({ orderNumber: "S-2", vendor });
+		const held = await addEmail("Needs review", [shorted, other("Thrifty Bot")]);
+		const confirmed = shownOf({ conflicts: (await loadEmail(db, held))!.conflicts } as never);
+		for (const done of [
+			await updateFromEmail(db, ask(held, { confirmed })),
+			await keepAsIs(db, ask(held))
+		]) {
+			expect(done).toMatchObject({ ok: false, message: expect.stringContaining("Edit by hand") });
+		}
+		expect(await allOrders()).toHaveLength(1);
+
+		const variant = await addEmail("Needs review", [shorted, other("AndyMark.com")]);
+		expect(await keepAsIs(db, ask(variant))).toMatchObject({ ok: true });
+		expect((await allOrders()).map((o) => o.orderKey)).toEqual(["andymark/s1", "andymark/s2"]);
+		expect((await email(variant)).readings.map((x) => x.vendor)).toEqual(["AndyMark", "AndyMark"]);
 	});
 
 	it("is not used as it is while a quantity is missing", async () => {

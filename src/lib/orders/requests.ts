@@ -29,10 +29,36 @@ export type RequestMatch = {
 export const lineKey = (orderId: string, item: { sku: string; name: string }): string =>
 	`${orderId}:${itemKey(item)}`;
 
-/** What a line can be saved under: its key, and the one it had before its part number was known. */
-export const lineKeys = (orderId: string, item: { sku: string; name: string }): string[] => [
+/** What a line may be saved under: its key, and the one it had before its part number was known. */
+const lineKeys = (orderId: string, item: { sku: string; name: string }): string[] => [
 	...new Set([lineKey(orderId, item), lineKey(orderId, { sku: "", name: item.name })])
 ];
+
+type Line = OrderInput["lines"][number];
+/**
+ * An order's lines by key: those with the same key are one, quantities add up and the first names
+ * it. `saved` has the keys an answer about the line may be stored under. Each key belongs to one
+ * line only, so an answer never counts twice: the line that has it as its own, else the first.
+ */
+export const orderLines = (
+	order: Pick<OrderInput, "id" | "lines">
+): (Line & { saved: string[] })[] => {
+	const merged = new Map<string, Line & { saved: string[] }>();
+	for (const l of order.lines) {
+		const keys = lineKeys(order.id, l);
+		const have = merged.get(keys[0]);
+		if (have) {
+			have.qty += l.qty;
+			have.saved.push(...keys);
+		} else merged.set(keys[0], { ...l, saved: keys });
+	}
+	const taken = new Set(merged.keys());
+	return [...merged].map(([key, l]) => {
+		const saved = [...new Set(l.saved)].filter((k) => k === key || !taken.has(k));
+		saved.forEach((k) => taken.add(k));
+		return { ...l, saved };
+	});
+};
 
 const byDate = (a: string | null, b: string | null) =>
 	a === b ? 0 : a === null ? 1 : b === null ? -1 : a < b ? -1 : 1;
@@ -50,24 +76,9 @@ export const matchRequests = (
 ): Map<string, RequestMatch> => {
 	const out = new Map<string, RequestMatch>();
 	const left = new Map<string, number>();
-	// Lines of one order with the same key are one line: quantities add up, the first line names it.
 	const sortedOrders = orders
 		.map((o) => {
-			const merged = new Map<string, OrderInput["lines"][number] & { saved: string[] }>();
-			for (const l of o.lines) {
-				const keys = lineKeys(o.id, l);
-				const have = merged.get(keys[0]);
-				if (have) {
-					have.qty += l.qty;
-					have.saved.push(...keys);
-				} else merged.set(keys[0], { ...l, saved: keys });
-			}
-			const lines = [...merged].map(([key, l]) => ({
-				...l,
-				// A line that has the key itself is the one that was meant.
-				saved: l.saved.filter((k) => k === key || !merged.has(k))
-			}));
-			return { ...o, lines };
+			return { ...o, lines: orderLines(o) };
 		})
 		.sort((a, b) => byDate(a.date, b.date));
 	const wanted = requests

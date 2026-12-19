@@ -53,6 +53,14 @@ describe("a part number that arrives later", () => {
 		).toBeUndefined();
 		expect(got({}, now)?.maybe).toBeDefined();
 	});
+	it("counts an answer once when two lines could be the one that was meant", () => {
+		const both = [line("Blue gear", "B-1"), line("Blue gear", "B-2")];
+		expect(got({ qty: 2, confirmedLine: "o1:bluegear" }, ...both)).toMatchObject({
+			got: 1,
+			orders: [{ lineKey: "o1:b1" }]
+		});
+		expect(got({ rejectedLines: ["o1:bluegear"] }, ...both)?.maybe?.lineKey).toBe("o1:b2");
+	});
 	it("doesn't spread it to a line of the same name when the exact line is still there", () => {
 		const both = [line("Blue gear", "B-1"), line("Blue gear", "")];
 		expect(got({ qty: 2, confirmedLine: "o1:bluegear" }, ...both)).toMatchObject({

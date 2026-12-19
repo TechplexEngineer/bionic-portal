@@ -14,6 +14,7 @@ import type { Reading } from "$lib/orders/types";
 import { inChunks } from "./batch";
 import { filledItems, insertItems, itemRows, itemsUnder, sameItems } from "./items";
 import type { OrderWithParts } from "./store";
+import { wasKept } from "./wording";
 
 type Statement = PromiseLike<unknown>;
 type Parcel = OrderWithParts["parcels"][number];
@@ -23,7 +24,7 @@ export const parcelKeys = (reading: Reading) =>
 
 /**
  * Other emails on this order, and the tracking numbers they brought. `readings` has one list for
- * each applied email, the most trusted first: those a person corrected, then the latest.
+ * each applied email, the most trusted first: what a person decided last, then the latest email.
  */
 export async function otherEmails(db: DbInstance, orderId: string, emailId: string) {
 	const rows = await db
@@ -33,15 +34,20 @@ export async function otherEmails(db: DbInstance, orderId: string, emailId: stri
 			readings: orderEmails.readings,
 			applied: orderEmailLinks.applied,
 			status: orderEmails.status,
-			receivedAt: orderEmails.receivedAt
+			receivedAt: orderEmails.receivedAt,
+			reviewedAt: orderEmails.reviewedAt
 		})
 		.from(orderEmailLinks)
 		.innerJoin(orderEmails, eq(orderEmailLinks.emailId, orderEmails.id))
 		.where(and(eq(orderEmailLinks.orderId, orderId), ne(orderEmailLinks.emailId, emailId)));
-	const corrected = (r: { status: string }) => Number(r.status === "Corrected");
+	// When a person chose to use the email for this order; 0 when none did or they kept the order.
+	const decided = (r: (typeof rows)[number]) =>
+		["Corrected", "Reviewed"].includes(r.status) && !wasKept(r.did)
+			? (r.reviewedAt?.getTime() ?? 0)
+			: 0;
 	const applied = rows
 		.filter((r) => r.applied)
-		.sort((a, b) => corrected(b) - corrected(a) || b.receivedAt.getTime() - a.receivedAt.getTime());
+		.sort((a, b) => decided(b) - decided(a) || b.receivedAt.getTime() - a.receivedAt.getTime());
 	return {
 		kept: rows.filter((r) => !r.applied).map(({ emailId, did }) => ({ emailId, did })),
 		applied: applied.length,

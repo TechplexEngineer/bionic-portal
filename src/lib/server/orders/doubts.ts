@@ -1,7 +1,7 @@
 import type { DbInstance } from "$lib/server/db";
 import { changedKinds, compareReading, type OrderSnapshot } from "$lib/orders/compare";
 import { formatCents } from "$lib/orders/format";
-import { listed, orderKey } from "$lib/orders/text";
+import { isSameVendor, listed, orderKey } from "$lib/orders/text";
 import { checkTotal } from "$lib/orders/totals";
 import type { Reading } from "$lib/orders/types";
 import { findOrder, UNKNOWN_VENDOR, vendorNameKey, vendorOf, type Vendor } from "./store";
@@ -44,8 +44,9 @@ function readingDoubt(reading: Reading): Doubt | null {
 }
 
 /**
- * A known sender settles the vendor's name, so one vendor read under two names doesn't make two
- * orders. A reading that names another known vendor is a doubt instead.
+ * A known sender fills in the vendor's name where it is missing or only written differently, so one
+ * vendor read under two names doesn't make two orders. Any other name is a doubt: a shop system can
+ * send for several vendors.
  */
 export function settleVendor(
 	readings: Reading[],
@@ -56,20 +57,22 @@ export function settleVendor(
 	if (!sender || sender.nameKey === unknown || !vendorOf({ vendor: sender.name })) {
 		return { readings, doubt: null };
 	}
-	for (const reading of readings) {
-		const key = reading.type === "none" ? "" : vendorNameKey(vendorOf(reading));
-		const other = vendors.find(
-			(v) => v.nameKey === key && ![sender.nameKey, unknown].includes(v.nameKey)
-		);
-		if (other) {
-			const reason = `This email comes from ${sender.name}, but it names ${other.name} as the vendor. Check the vendor, then save.`;
-			return { readings, doubt: review(reason, "Vendor not clear") };
+	let doubt: Doubt | null = null;
+	const settled = readings.map((reading) => {
+		if (reading.type === "none") return reading;
+		const name = vendorOf(reading);
+		const key = vendorNameKey(name);
+		const known = vendors.find((v) => v.nameKey === key && v.nameKey !== sender.nameKey);
+		if (!name || key === unknown || (!known && isSameVendor(name, sender.name))) {
+			return { ...reading, vendor: sender.name };
 		}
-	}
-	return {
-		readings: readings.map((r) => (r.type === "none" ? r : { ...r, vendor: sender.name })),
-		doubt: null
-	};
+		doubt ??= review(
+			`This email comes from ${sender.name}, but it names ${known?.name ?? name} as the vendor. Check the vendor, then save.`,
+			"Vendor not clear"
+		);
+		return reading;
+	});
+	return { readings: settled, doubt };
 }
 
 function itemDoubt(reading: Reading): Doubt | null {

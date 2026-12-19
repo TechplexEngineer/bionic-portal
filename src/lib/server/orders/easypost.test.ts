@@ -262,6 +262,16 @@ describe("saveTracker", () => {
 		expect((await order(db)).status).toBe("Shipped");
 	});
 
+	it.each(["failure", "return_to_sender"])(
+		"keeps an order Delivered when the first news of a delivered parcel is a %s",
+		async (status) => {
+			const db = await seed({ status: "Delivered" });
+			await db.update(orderParcels).set({ status: "delivered" });
+			await saveTracker(db, tracker({ status }));
+			expect((await order(db)).status).toBe("Delivered");
+		}
+	);
+
 	it("never touches an order an admin marked as arrived", async () => {
 		const db = await seed({ status: "Delivered", arrivedBy: "admin1" });
 		await saveTracker(db, tracker());

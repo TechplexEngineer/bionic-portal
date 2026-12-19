@@ -9,13 +9,14 @@ import {
 	pairItems,
 	type Change
 } from "$lib/orders/compare";
-import { formatCents } from "$lib/orders/format";
+import { formatCents, localDate } from "$lib/orders/format";
 import { compactKey, listed, orderKey } from "$lib/orders/text";
 import { checkTotal } from "$lib/orders/totals";
 import type { OrderStatus, Reading } from "$lib/orders/types";
 import { runBatch } from "./batch";
 import { disagreement, findDoubt, needsOrder, NO_ORDER, type Doubt } from "./doubts";
 import { filledItems, insertItems, itemRows, itemsOver, keepPartNumbers, sameItems } from "./items";
+import { trackedSince } from "./orderDay";
 import {
 	guard,
 	nextVersion,
@@ -180,6 +181,8 @@ type Context = {
 	seen: Set<string>;
 	/** Orders already written by this call. */
 	written: Set<string>;
+	/** Whether the parcels this email brings can still be tracked. */
+	isRecent: boolean;
 };
 
 /** `order` null: create one. `from`: the order this email leaves. */
@@ -481,8 +484,10 @@ async function writeOrder(ctx: Context, plan: Plan): Promise<Written> {
 		);
 		if (from.arrivedBy && !order?.arrivedBy) set.arrivedBy = from.arrivedBy;
 	}
-	// A parcel nobody knew of can't have arrived yet, whatever the others did.
+	// A parcel nobody knew of can't have arrived yet, whatever the others did. One from an old email
+	// is not tracked, so nothing would ever close the order again.
 	const reopened =
+		ctx.isRecent &&
 		order?.status === "Delivered" &&
 		!order.arrivedBy &&
 		!set.arrivedBy &&
@@ -658,7 +663,7 @@ export async function applyReadings(
 	options: { confirmed?: Confirmed[]; compared?: Confirmed[] } = {}
 ): Promise<Applied> {
 	const [row] = await db
-		.select({ readings: orderEmails.readings })
+		.select({ readings: orderEmails.readings, receivedAt: orderEmails.receivedAt })
 		.from(orderEmails)
 		.where(eq(orderEmails.id, email.id))
 		.limit(1);
@@ -680,7 +685,8 @@ export async function applyReadings(
 		linked: await loadLinked(db, email.id),
 		stored,
 		seen,
-		written: new Set()
+		written: new Set(),
+		isRecent: !!row && localDate(row.receivedAt) >= trackedSince(localDate(new Date()))
 	};
 	const plans = await planReadings(db, ctx.readings, ctx.linked, mode);
 
@@ -747,6 +753,11 @@ export async function keepOrders(
 	all: OrderWithParts[]
 ): Promise<Applied> {
 	for (const { id } of all) {
+		const [link] = await db
+			.select({ did: orderEmailLinks.did })
+			.from(orderEmailLinks)
+			.where(and(eq(orderEmailLinks.emailId, emailId), eq(orderEmailLinks.orderId, id)));
+		const did = historyLine(link?.did ?? null, [KEPT]);
 		await runBatch(db, [
 			// Nothing here depends on the order's details, but others must notice the new link.
 			db
@@ -755,9 +766,12 @@ export async function keepOrders(
 				.where(eq(orders.id, id)),
 			db
 				.insert(orderEmailLinks)
-				.values({ emailId, orderId: id, did: KEPT, applied: false })
-				// An email that was used before keeps saying what it did.
-				.onConflictDoNothing()
+				.values({ emailId, orderId: id, did, applied: false })
+				// An email that was used before still counts as used.
+				.onConflictDoUpdate({
+					target: [orderEmailLinks.emailId, orderEmailLinks.orderId],
+					set: { did }
+				})
 		]);
 	}
 	return {

@@ -523,6 +523,23 @@ describe("suggestions", () => {
 		expect(await rows()).toEqual(before);
 	});
 
+	it.each(["confirm", "reject"] as const)(
+		"lets an admin %s a line when another one of the same name was rejected",
+		async (name) => {
+			const admin = person("admin");
+			const id = await ask2(admin);
+			const part = "NEO Vortex brushless motor";
+			const orderId = await buy("REV Robotics", "", 2, "2026-12-18", part);
+			await actions.reject(event(admin, { id, line: (await maybe(admin))!.lineKey }));
+			await db
+				.insert(table.orderItems)
+				.values({ orderId, position: 1, name: part, sku: "REV-S652", qty: 2 });
+			const line = `${orderId}:revs652`;
+			expect(await maybe(admin)).toMatchObject({ lineKey: line });
+			expect(status(await actions[name](event(admin, { id, line })))).toBeUndefined();
+		}
+	);
+
 	it("refuses to confirm a line that was rejected meanwhile", async () => {
 		const admin = person("admin");
 		const id = await ask2(admin);

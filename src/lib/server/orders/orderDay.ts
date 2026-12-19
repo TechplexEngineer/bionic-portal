@@ -26,3 +26,10 @@ export const onOrAfter = (day: string) =>
 /** Newest first; an order without any day goes last. */
 export const newestFirst = (a: string | null, b: string | null): number =>
 	a === b ? 0 : (a ?? "") < (b ?? "") ? 1 : -1;
+
+const TRACKING_WINDOW_DAYS = 45;
+/** Parcels are only tracked when their order is from this day or later. */
+export const trackedSince = (today: string): string => {
+	const [y, m, d] = today.split("-").map(Number);
+	return new Date(Date.UTC(y, m - 1, d - TRACKING_WINDOW_DAYS)).toISOString().slice(0, 10);
+};
