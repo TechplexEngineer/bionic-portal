@@ -1,0 +1,50 @@
+import { eq } from "drizzle-orm";
+import { today } from "$lib/orders/format";
+import { orderEmails } from "$lib/server/db/schema";
+import { requireOrdersUser } from "$lib/server/orders/access";
+import { getConnection } from "$lib/server/orders/gmail";
+import { loadEmails } from "$lib/server/orders/review";
+import type { PageServerLoad } from "./$types";
+
+const OUTCOMES = {
+	connected: { ok: true, text: "Gmail is connected." },
+	failed: { ok: false, text: "Gmail couldn’t be connected. Try again." },
+	setup: {
+		ok: false,
+		text: "Gmail sign-in isn’t set up on the server yet. Ask whoever runs the portal."
+	}
+} as const;
+
+export const load = (async ({ locals, url }) => {
+	const { db } = locals;
+	const isAdmin = requireOrdersUser(locals).role === "admin";
+	const older = url.searchParams.get("older") === "1";
+	const emails = await loadEmails(db, { older });
+
+	let notice: { ok: boolean; text: string } | null = null;
+	const outcome = url.searchParams.get("gmail") ?? "";
+	const saved = url.searchParams.get("saved");
+	if (isAdmin && Object.hasOwn(OUTCOMES, outcome)) {
+		notice = OUTCOMES[outcome as keyof typeof OUTCOMES];
+	} else if (isAdmin && saved) {
+		const [email] = await db
+			.select({
+				subject: orderEmails.subject,
+				status: orderEmails.status,
+				result: orderEmails.result
+			})
+			.from(orderEmails)
+			.where(eq(orderEmails.id, saved))
+			.limit(1);
+		if (email) {
+			const text = email.status === "Reviewed" ? `${email.result}.` : `Saved “${email.subject}”.`;
+			notice = { ok: true, text };
+		}
+	}
+	return {
+		...emails,
+		today: today(),
+		notice,
+		gmail: isAdmin ? { connection: await getConnection(db) } : null
+	};
+}) satisfies PageServerLoad;
