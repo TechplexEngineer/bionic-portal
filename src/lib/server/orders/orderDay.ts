@@ -10,8 +10,8 @@ export const firstEmailAt = sql<number | null>`(
 )`;
 
 /**
- * The day to go by where one is needed: the order's own date, else the New York day of its first
- * email. Never stored or shown as the order date, which only an email or a person can tell.
+ * An order's date: the one its emails print, else the New York day its first email arrived. The
+ * second is never stored, so a date printed in a later email still wins.
  */
 export const orderDay = (orderDate: string | null, firstEmail: number | null): string | null =>
 	orderDate ?? (firstEmail === null ? null : localDate(new Date(firstEmail)));

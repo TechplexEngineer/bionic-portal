@@ -6,6 +6,7 @@ import { checkTotal } from "$lib/orders/totals";
 import { saveConnection } from "../gmail";
 import { parseMessage } from "../gmailMessage";
 import { buildMessages } from "../prompt";
+import { firstEmailAt, orderDay } from "../orderDay";
 import { readEmail, type ReaderAi } from "../reader";
 import { syncOrders, type SyncDeps } from "../sync";
 import { createTestDb } from "../testDb";
@@ -97,7 +98,7 @@ async function receive(list: Case[]): Promise<Result> {
 
 	const emails = await db.select().from(table.orderEmails).orderBy(asc(table.orderEmails.gmailId));
 	const orders = await db
-		.select({ order: table.orders, vendor: table.orderVendors.name })
+		.select({ order: table.orders, vendor: table.orderVendors.name, firstEmail: firstEmailAt })
 		.from(table.orders)
 		.innerJoin(table.orderVendors, eq(table.orders.vendorId, table.orderVendors.id))
 		.orderBy(asc(table.orders.orderNumber));
@@ -114,10 +115,10 @@ async function receive(list: Case[]): Promise<Result> {
 			result: e.result,
 			reason: e.reason
 		})),
-		orders: orders.map(({ order: o, vendor }) => ({
+		orders: orders.map(({ order: o, vendor, firstEmail }) => ({
 			vendor,
 			orderNumber: o.orderNumber,
-			orderDate: o.orderDate,
+			orderDate: orderDay(o.orderDate, firstEmail),
 			status: o.status,
 			items: items
 				.filter((x) => x.orderId === o.id)

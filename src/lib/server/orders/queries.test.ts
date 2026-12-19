@@ -121,7 +121,7 @@ describe("loadParts", () => {
 		await link("e1", "undated", "x");
 		const [belt] = await loadParts(db);
 		expect(belt.purchases.map((p) => [p.orderId, p.date])).toEqual([
-			["undated", null],
+			["undated", "2026-12-10"],
 			["old", "2026-01-01"]
 		]);
 	});
@@ -182,10 +182,9 @@ describe("loadOrderList", () => {
 		await link("e3", "justIn", "x");
 		await addOrder("dated", "AndyMark", "2026-01-01");
 		const { orders, hasOlder } = await loadOrderList(db, base);
-		// Old enough to have gone quiet, and shown without a date that nobody printed.
 		expect(orders.map((o) => [o.id, o.date, o.group])).toEqual([
 			["dated", "2026-01-01", "No delivery update"],
-			["justIn", null, "No delivery update"]
+			["justIn", "2025-12-18", "No delivery update"]
 		]);
 		expect(hasOlder).toBe(true);
 		const all = await loadOrderList(db, { ...base, older: true });

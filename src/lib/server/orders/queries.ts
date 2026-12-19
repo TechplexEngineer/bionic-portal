@@ -78,7 +78,7 @@ export async function loadParts(db: DbInstance): Promise<Part[]> {
 		.sort((a, b) => newestFirst(a.day, b.day));
 
 	const parts = new Map<string, Part>();
-	for (const { orderId, date, vendor, vendorKey, name, sku, qty, unitCents } of rows) {
+	for (const { orderId, day, vendor, vendorKey, name, sku, qty, unitCents } of rows) {
 		const key = `${vendorKey}/${itemKey({ sku, name })}`;
 		let part = parts.get(key);
 		if (!part) parts.set(key, (part = { key, name, sku, vendor, purchases: [] }));
@@ -86,7 +86,7 @@ export async function loadParts(db: DbInstance): Promise<Part[]> {
 		if (last?.orderId === orderId) {
 			last.qty += qty;
 			last.unitCents ??= unitCents;
-		} else part.purchases.push({ orderId, date, qty, unitCents });
+		} else part.purchases.push({ orderId, date: day, qty, unitCents });
 	}
 	return [...parts.values()];
 }
@@ -235,7 +235,7 @@ export async function loadOrderList(
 		return {
 			id: order.id,
 			vendor,
-			date: order.orderDate,
+			date: day,
 			shown,
 			group: orderGroup(shown, day, today),
 			summary: lines.length
