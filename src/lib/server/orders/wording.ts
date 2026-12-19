@@ -1,11 +1,9 @@
-import { compactKey } from "$lib/orders/text";
+import { compactKey, listed } from "$lib/orders/text";
 
 export const NOTHING_NEW = "Nothing new";
 export const KEPT = "Kept the order as it was";
 
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
-export const listed = (parts: string[]) =>
-	parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
 const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
 export const hasNumber = (number: string | null) => compactKey(number ?? "") !== "";

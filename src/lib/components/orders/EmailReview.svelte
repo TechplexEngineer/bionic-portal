@@ -1,10 +1,11 @@
 <script lang="ts">
 	import { tick, untrack } from "svelte";
 	import { enhance } from "$app/forms";
+	import { beforeNavigate } from "$app/navigation";
 	import type { SubmitFunction } from "@sveltejs/kit";
 	import { shortDate } from "$lib/orders/format";
 	import { blankDraft, draftTotal, EMAIL_BADGES, type Draft } from "$lib/orders/review";
-	import { vendorKey } from "$lib/orders/text";
+	import { listed, vendorKey } from "$lib/orders/text";
 	import type { Conflict, EmailDetail } from "$lib/server/orders/review";
 	import EmailSource from "./EmailSource.svelte";
 	import ReadingFacts from "./ReadingFacts.svelte";
@@ -24,7 +25,10 @@
 
 	// Kept as it was opened: what is saved is checked against what this page showed.
 	const email = untrack(() => given);
-	let drafts = $state<Draft[]>(email.drafts.length ? email.drafts : [blankDraft()]);
+	const opened = email.drafts.length ? email.drafts : [blankDraft()];
+	let drafts = $state<Draft[]>(opened);
+	const start = JSON.stringify(opened);
+	let saved = false;
 	let editing = $state(false);
 	let saving = $state(false);
 	let failure = $state("");
@@ -70,10 +74,21 @@
 			// An error page would lose what was typed.
 			if (result.type === "error") {
 				failure = result.error?.message || "Couldn’t save this. Try again.";
-			} else await update({ reset: false });
+			} else {
+				// Saving leaves this page, which is fine.
+				saved = result.type !== "failure";
+				await update({ reset: false });
+			}
 			saving = false;
 		};
 	};
+
+	beforeNavigate(({ cancel, type }) => {
+		if (saved || typed === start) return;
+		// When the tab closes only the browser itself can ask, and it does after a cancel.
+		const stays = type === "leave" || !confirm("You have unsaved changes. Leave this page?");
+		if (stays) cancel();
+	});
 
 	async function editByHand() {
 		editing = true;
@@ -136,6 +151,13 @@
 				<h3 class="card-header h6 mb-0 py-3">What would change</h3>
 				<div class="card-body">
 					{@render differences(compared)}
+					{#if email.others.length}
+						<p>
+							This email also has {listed(email.others)}.{isAdmin
+								? " “Update order” and “Keep order as it is” both save what it says there."
+								: ""}
+						</p>
+					{/if}
 					{#if isAdmin}
 						{#if problem}<div class="alert alert-warning" role="alert">{problem}</div>{/if}
 						<form

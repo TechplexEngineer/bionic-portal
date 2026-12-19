@@ -5,12 +5,18 @@ import type { Reading } from "$lib/orders/types";
 import EmailReview from "./EmailReview.svelte";
 
 type Submit = (input: { cancel: () => void }) => unknown;
+type Finish = (input: { result: object; update: () => Promise<void> }) => Promise<void>;
 const submits = vi.hoisted(() => [] as unknown[]);
 vi.mock("$app/forms", () => ({
 	enhance: (_: HTMLElement, submit: unknown) => {
 		submits.push(submit);
 		return {};
 	}
+}));
+type Leaving = { cancel: () => void; type?: string };
+const leaving = vi.hoisted(() => ({ ask: null as null | ((input: Leaving) => void) }));
+vi.mock("$app/navigation", () => ({
+	beforeNavigate: (ask: typeof leaving.ask) => void (leaving.ask = ask)
 }));
 beforeEach(() => void (submits.length = 0));
 afterEach(cleanup);
@@ -51,6 +57,7 @@ const props = (email: object = {}, over: object = {}) =>
 			beingRead: false,
 			drafts: [toDraft(reading)],
 			conflicts: [],
+			others: [],
 			related: { title: "", emails: [] },
 			files: [{ id: "f", filename: "receipt.pdf", isPdf: true, missing: false }],
 			gmailUrl: "https://mail.google.com/mail/u/0/#all/g",
@@ -149,6 +156,41 @@ describe("EmailReview", () => {
 		await fireEvent.input(number, { target: { value: "S-8" } });
 		expect(screen.queryByRole("table")).toBeNull();
 		expect(posted("confirmed")).toEqual([]);
+	});
+
+	it("names the other orders of a disagreeing email", () => {
+		render(EmailReview, props({ conflicts: [conflict], others: ["order S-2", "order S-3"] }));
+		expect(screen.getByText(/This email also has order S-2 and order S-3\./)).toBeInTheDocument();
+	});
+
+	it("asks before leaving with unsaved changes, but not after a save", async () => {
+		const sure = vi.fn(() => false);
+		vi.stubGlobal("confirm", sure);
+		const leave = (type = "link") => {
+			const cancel = vi.fn();
+			leaving.ask!({ cancel, type });
+			return cancel.mock.calls.length > 0;
+		};
+		render(EmailReview, props());
+		expect(leave()).toBe(false);
+		await fireEvent.input(screen.getByLabelText("Order number"), { target: { value: "S-9" } });
+		expect(leave()).toBe(true);
+		expect(sure).toHaveBeenCalledOnce();
+		// Closing the tab: the browser asks by itself.
+		expect(leave("leave")).toBe(true);
+		expect(sure).toHaveBeenCalledOnce();
+		sure.mockReturnValue(true);
+		expect(leave()).toBe(false);
+		sure.mockReturnValue(false);
+
+		const refused = (submits[0] as Submit)({ cancel: () => {} }) as Finish;
+		await refused({ result: { type: "failure" }, update: async () => {} });
+		expect(leave()).toBe(true);
+		const saved = (submits[0] as Submit)({ cancel: () => {} }) as Finish;
+		let asked = true;
+		await saved({ result: { type: "redirect" }, update: async () => void (asked = leave()) });
+		expect(asked).toBe(false);
+		vi.unstubAllGlobals();
 	});
 
 	it("shows why a save was refused", () => {

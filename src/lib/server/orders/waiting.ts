@@ -9,6 +9,10 @@ import { forwardedSender, matchVendorByAddress } from "./vendorMatch";
 /** Emails a person has to look at. They have changed nothing yet. */
 export const TO_REVIEW: string[] = ["Needs review", "Couldn’t read"] satisfies EmailStatus[];
 
+/** Added to the reason when a file couldn't be used, whatever else is doubtful. */
+export const BODY_ONLY =
+	"The attached PDF couldn’t be read, so these details come from the email’s text alone. Check them against the PDF.";
+
 /** How long a sync or an admin holds an email before others may take over. */
 export const CLAIM_MS = 10 * 60_000;
 export const claimIsFree = (now: Date) =>

@@ -55,6 +55,28 @@ const NONE = reading({
 });
 const shorted = reading({ items: [item("Timing belt", 1)], totalCents: 1000 });
 
+/** With D1's `batch`: all the statements at once, or none of them. */
+const atomic = (given: DbInstance): DbInstance => {
+	const { $client } = given as unknown as { $client: { exec: (sql: string) => void } };
+	const batch = async (statements: { run: () => unknown }[]) => {
+		$client.exec("BEGIN");
+		try {
+			for (const statement of statements) statement.run();
+			$client.exec("COMMIT");
+		} catch (error) {
+			$client.exec("ROLLBACK");
+			throw error;
+		}
+	};
+	return new Proxy(given, {
+		get(target, prop) {
+			if (prop === "batch") return batch;
+			const value = Reflect.get(target, prop);
+			return typeof value === "function" ? value.bind(target) : value;
+		}
+	});
+};
+
 let n = 0;
 async function addEmail(
 	status: EmailStatus,
@@ -280,6 +302,58 @@ describe("saveReview", () => {
 		expect((await email(id)).version).toBe(2);
 	});
 
+	it("lets only one of two admins change an order through different emails", async () => {
+		const one = await addRead([reading()]);
+		const two = await addRead([reading()]);
+		const all = atomic(db);
+		const five = reading({ items: [item("Timing belt", 5)], totalCents: 5000 });
+		const given = { [one]: shorted, [two]: five };
+		const done = await Promise.all(
+			[one, two].map((id) => saveReview(all, ask(id, { readings: [given[id]] })))
+		);
+		expect(done.map((d) => d.ok).sort()).toEqual([false, true]);
+		const [won, lost] = done[0].ok ? [one, two] : [two, one];
+		const wonItem = given[won].items[0];
+		expect(await items()).toEqual([["Timing belt", wonItem.qty, 1000]]);
+		const asked = done.find((d) => !d.ok)!;
+		expect(asked).toMatchObject({
+			status: 409,
+			conflicts: [
+				{
+					changes: [
+						{
+							field: "Quantity of Timing belt",
+							now: String(wonItem.qty),
+							next: String(given[lost].items[0].qty)
+						},
+						expect.anything()
+					]
+				}
+			]
+		});
+		expect(await email(lost)).toMatchObject({ status: "Read", claimedAt: null, version: 1 });
+		expect(
+			await saveReview(all, ask(lost, { readings: [given[lost]], confirmed: shownOf(asked) }))
+		).toMatchObject({ ok: true });
+		expect(await items()).toEqual([["Timing belt", given[lost].items[0].qty, 1000]]);
+	});
+
+	it("asks about every order again when one of them moved", async () => {
+		const other = reading({ orderNumber: "S-2" });
+		await addRead([reading()]);
+		await addRead([other]);
+		const id = await addEmail("Needs review", []);
+		const readings = [shorted, { ...shorted, orderNumber: "S-2" }];
+		const first = await saveReview(db, ask(id, { readings }));
+		expect(shownOf(first)).toHaveLength(2);
+		await db.update(table.orders).set({ version: 9 }).where(eq(table.orders.orderNumber, "S-2"));
+		const second = await saveReview(db, ask(id, { readings, confirmed: shownOf(first) }));
+		expect(shownOf(second)).toHaveLength(2);
+		expect(await saveReview(db, ask(id, { readings, confirmed: shownOf(second) }))).toMatchObject({
+			ok: true
+		});
+	});
+
 	it("does not mark the email as done when applying fails", async () => {
 		const id = await addEmail("Needs review", [reading({ totalCents: 1 })]);
 		const before = await email(id);
@@ -385,6 +459,58 @@ describe("a disagreeing email", () => {
 		expect((await email(unclear)).status).toBe("Needs review");
 	});
 
+	it("keeps only the order in conflict and uses the others, filling their blanks", async () => {
+		await addRead([reading()]);
+		await addRead([reading({ orderNumber: "S-2", taxCents: null })]);
+		const id = await addEmail("Needs review", [
+			shorted,
+			reading({ orderNumber: "S-2" }),
+			reading({ orderNumber: "S-3" })
+		]);
+		expect(await keepAsIs(db, ask(id))).toEqual({
+			ok: true,
+			status: "Reviewed",
+			result: "Order S-1: kept as it was. 2 orders: S-2, S-3"
+		});
+		expect((await allOrders()).map((o) => [o.orderNumber, o.taxCents, o.totalCents])).toEqual([
+			["S-1", 0, 2000],
+			["S-2", 0, 2000],
+			["S-3", 0, 2000]
+		]);
+		const mine = (await links()).filter((l) => l.emailId === id);
+		expect(mine.map((l) => l.applied).sort()).toEqual([false, true, true]);
+	});
+
+	it("names the email's other orders, and is refused while one of those is unclear", async () => {
+		await addRead([reading()]);
+		for (const unclear of [
+			{ totalCents: 5 },
+			{ items: [item("Timing belt", 2, 1000, "Not clear.")] },
+			{ items: [item("Timing belt", null)] }
+		]) {
+			const id = await addEmail("Needs review", [
+				shorted,
+				reading({ orderNumber: "#S-2", ...unclear })
+			]);
+			const { conflicts, others } = (await loadEmail(db, id))!;
+			expect(conflicts.map((c) => c.orderNumber)).toEqual(["S-1"]);
+			expect(others).toEqual(["order S-2"]);
+			const done = await updateFromEmail(
+				db,
+				ask(id, { confirmed: shownOf({ conflicts } as never) })
+			);
+			expect(done).toMatchObject({ ok: false, message: expect.stringContaining("Edit by hand") });
+			expect(await allOrders()).toHaveLength(1);
+			expect(await items()).toEqual([["Timing belt", 2, 1000]]);
+		}
+		const id = await addEmail("Needs review", [shorted, reading({ orderNumber: "S-2" })]);
+		const { conflicts } = (await loadEmail(db, id))!;
+		expect(
+			await updateFromEmail(db, ask(id, { confirmed: shownOf({ conflicts } as never) }))
+		).toMatchObject({ ok: true });
+		expect(await allOrders()).toHaveLength(2);
+	});
+
 	it("is not used as it is while a quantity is missing", async () => {
 		await addRead([reading()]);
 		const id = await addEmail("Needs review", [reading({ items: [item("Timing belt", null)] })]);
@@ -394,6 +520,19 @@ describe("a disagreeing email", () => {
 });
 
 describe("loading", () => {
+	it("keeps saying that the PDF couldn't be read", async () => {
+		const note =
+			"The attached PDF couldn’t be read, so these details come from the email’s text alone. Check them against the PDF.";
+		const reasonOf = async (readings: Reading[], reason: string) =>
+			(await loadEmail(db, await addEmail("Needs review", readings, { reason })))!.reason;
+		expect(await reasonOf([reading()], note)).toBe(note);
+		const off = [reading({ totalCents: 5 })];
+		const doubt = await reasonOf(off, "Old words.");
+		expect(doubt).toMatch(/don’t add up/);
+		expect(await reasonOf(off, `Old words. ${note}`)).toBe(`${doubt} ${note}`);
+		expect(await reasonOf([reading()], `Old words. ${note}`)).toBe(note);
+	});
+
 	it("groups emails and lists the latest 100 finished ones", async () => {
 		const review = await addEmail("Needs review", []);
 		const scan = await addEmail("Couldn’t read", []);

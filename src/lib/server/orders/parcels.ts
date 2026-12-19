@@ -115,7 +115,7 @@ const soleParcels = (order: OrderWithParts, mine: Set<string>, others: { trackin
 	order.parcels.filter((p) => mine.has(p.trackingKey) && !others.tracking.has(p.trackingKey));
 
 /** The readings of one email that are about this order; all of them when that can't be told. */
-const readingsAbout = (order: OrderWithParts, readings: Reading[]): Reading[] => {
+export const readingsAbout = (order: OrderWithParts, readings: Reading[]): Reading[] => {
 	const number = compactKey(order.orderNumber ?? "");
 	const about = readings.filter((r) => {
 		const given = compactKey(r.orderNumber);

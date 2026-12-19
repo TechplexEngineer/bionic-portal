@@ -10,12 +10,12 @@ import {
 	type Change
 } from "$lib/orders/compare";
 import { formatCents } from "$lib/orders/format";
-import { compactKey, orderKey } from "$lib/orders/text";
+import { compactKey, listed, orderKey } from "$lib/orders/text";
 import { checkTotal } from "$lib/orders/totals";
 import type { OrderStatus, Reading } from "$lib/orders/types";
 import { runBatch } from "./batch";
 import { disagreement, findDoubt, needsOrder, NO_ORDER, type Doubt } from "./doubts";
-import { filledItems, insertItems, itemRows, itemsOver, sameItems } from "./items";
+import { filledItems, insertItems, itemRows, itemsOver, keepPartNumbers, sameItems } from "./items";
 import {
 	guard,
 	nextVersion,
@@ -24,6 +24,7 @@ import {
 	planLeave,
 	planMove,
 	planParcels,
+	readingsAbout,
 	staleParcels,
 	unlink
 } from "./parcels";
@@ -43,7 +44,6 @@ import {
 	hasNumber,
 	historyLine,
 	KEPT,
-	listed,
 	NOTHING_NEW,
 	orderName,
 	plural,
@@ -70,6 +70,8 @@ export type Applied = {
 	doubt?: Doubt;
 	/** Set when an admin's save needs these passed back as `confirmed`. */
 	conflicts?: Conflict[];
+	/** Set with `conflicts` when an order changed since it was compared, so compare it again. */
+	moved?: boolean;
 };
 
 type Email = { id: string; fromAddress: string };
@@ -168,6 +170,8 @@ type Context = {
 	email: Email;
 	mode: ApplyMode;
 	confirmed: Confirmed[];
+	/** The versions of the orders the caller compared; goes up with every write made here. */
+	compared: Map<string, number>;
 	readings: Reading[];
 	linked: Linked[];
 	/** The email's readings as last saved: what the admin started from. */
@@ -187,6 +191,12 @@ type Target = {
 	/** What would change on an order the admin has not seen; null when they have. */
 	unseen: Change[] | null;
 };
+
+/** What the email said before about the order this reading is about. */
+const startedFrom = ({ stored, readings }: Context, reading: Reading): Reading[] =>
+	stored.length === readings.length
+		? [stored[readings.indexOf(reading)]]
+		: stored.filter((r) => compactKey(r.orderNumber) === compactKey(reading.orderNumber));
 
 /** The vendor an admin typed in place of the one that was read; "" when they left it alone. */
 function correctedVendor(ctx: Context, reading: Reading): string {
@@ -243,12 +253,15 @@ async function resolveTarget(ctx: Context, { reading, orderId, fromId }: Plan): 
 	return { order, from, vendor, number, unseen };
 }
 
-const asConflict = ({ order, unseen }: Target): Conflict => ({
+const asConflict = ({ order, unseen }: Target, reading: Reading): Conflict => ({
 	orderId: order!.id,
 	orderNumber: order!.orderNumber,
 	version: order!.version,
-	changes: unseen!
+	changes: unseen ?? compareReading(order!, reading)
 });
+/** True when the order is not the one the caller compared any more. */
+const hasMoved = (ctx: Context, { order }: Target) =>
+	order !== null && (ctx.compared.get(order.id) ?? order.version) !== order.version;
 const needsConfirming = (ctx: Context, target: Target) =>
 	(target.unseen?.length ?? 0) > 0 &&
 	!ctx.confirmed.some((c) => c.orderId === target.order?.id && c.version === target.order.version);
@@ -272,7 +285,7 @@ type Outcome = {
 	did: string[];
 	result: string;
 };
-type Written = { outcome: Outcome } | { doubt: Doubt } | { conflict: Conflict };
+type Written = { outcome: Outcome } | { doubt: Doubt } | { conflict: Conflict; moved: boolean };
 
 async function writeOrder(ctx: Context, plan: Plan): Promise<Written> {
 	const { db, email } = ctx;
@@ -285,7 +298,10 @@ async function writeOrder(ctx: Context, plan: Plan): Promise<Written> {
 		const doubt = disagreement(order, reading, order.vendor.name);
 		if (doubt) return { doubt };
 	}
-	if (needsConfirming(ctx, target)) return { conflict: asConflict(target) };
+	const moved = hasMoved(ctx, target);
+	if (moved || needsConfirming(ctx, target)) {
+		return { conflict: asConflict(target, reading), moved };
+	}
 
 	// One order entered in two parts: the second part adds to the first instead of replacing it.
 	const again = order !== null && ctx.written.has(order.id);
@@ -330,6 +346,10 @@ async function writeOrder(ctx: Context, plan: Plan): Promise<Written> {
 	let items = isOrder ? itemRows(reading) : [];
 	// The form never showed this order, so a blank in it says nothing about what is stored.
 	if (isOrder && target.unseen) items = itemsOver(current, reading);
+	const started = replace && !target.unseen ? startedFrom(ctx, reading) : [];
+	if (isOrder && replace && !target.unseen) {
+		items = keepPartNumbers(current, items, started.flatMap(itemRows));
+	}
 	if (isOrder && !current.length && items.length) {
 		statements.push(...insertItems(db, orderId, items));
 		if (order) deeds.added.push(plural(items.length, "item"));
@@ -347,6 +367,24 @@ async function writeOrder(ctx: Context, plan: Plan): Promise<Written> {
 
 	// Date and money
 	const fields = [["orderDate", "Order date"] as const, ...(isOrder ? MONEY_FIELDS : [])];
+	// Clearing what this email said clears it on the order, unless another email says it too.
+	const cleared = fields.filter(
+		([field]) =>
+			order &&
+			reading[field] === null &&
+			order[field] !== null &&
+			started.some((r) => r[field] === order[field])
+	);
+	if (order && cleared.length) {
+		const others = (await otherEmails(db, order.id, email.id)).readings.flatMap((r) =>
+			readingsAbout(order, r)
+		);
+		for (const [field] of cleared) {
+			if (others.some((r) => r[field] === order[field])) continue;
+			set[field] = null;
+			deeds.updated = true;
+		}
+	}
 	for (const [field, label] of fields) {
 		const value = reading[field];
 		if (!order || value === null || value === order[field]) continue;
@@ -542,6 +580,9 @@ async function writeOrder(ctx: Context, plan: Plan): Promise<Written> {
 			})
 	);
 	await runBatch(db, statements);
+	for (const o of [order, from]) {
+		if (o && ctx.compared.has(o.id)) ctx.compared.set(o.id, o.version + 1);
+	}
 	return { outcome };
 }
 
@@ -607,13 +648,14 @@ const conflictResult = (conflicts: Conflict[]) =>
  *
  * Nothing is written when an admin's save would change an order they were not shown: `conflicts`
  * says what, and the same call with those as `confirmed` goes ahead, unless an order changed since.
+ * `compared` has the orders the caller compared itself: when one changed since, the save stops too.
  */
 export async function applyReadings(
 	db: DbInstance,
 	email: Email,
 	readings: Reading[],
 	mode: ApplyMode,
-	options: { confirmed?: Confirmed[] } = {}
+	options: { confirmed?: Confirmed[]; compared?: Confirmed[] } = {}
 ): Promise<Applied> {
 	const [row] = await db
 		.select({ readings: orderEmails.readings })
@@ -633,6 +675,7 @@ export async function applyReadings(
 		email,
 		mode,
 		confirmed: options.confirmed ?? [],
+		compared: new Map((options.compared ?? []).map((c) => [c.orderId, c.version])),
 		readings: readings.filter((r) => r.type !== "none"),
 		linked: await loadLinked(db, email.id),
 		stored,
@@ -643,14 +686,19 @@ export async function applyReadings(
 
 	const conflicts: Conflict[] = [];
 	let asking = false;
+	let moved = false;
 	if (mode === "replace") {
 		for (const plan of plans) {
 			const target = await resolveTarget(ctx, plan);
-			if (target.unseen?.length) conflicts.push(asConflict(target));
-			asking ||= needsConfirming(ctx, target);
+			const isMoved = hasMoved(ctx, target);
+			if (isMoved || target.unseen?.length) conflicts.push(asConflict(target, plan.reading));
+			moved ||= isMoved;
+			asking ||= isMoved || needsConfirming(ctx, target);
 		}
 		// All of them, so passing them back confirms the whole save.
-		if (asking) return { did: [], result: conflictResult(conflicts), orderIds: [], conflicts };
+		if (asking) {
+			return { did: [], result: conflictResult(conflicts), orderIds: [], conflicts, moved };
+		}
 		conflicts.length = 0;
 	}
 
@@ -659,8 +707,10 @@ export async function applyReadings(
 	for (let i = 0; i < plans.length; i++) {
 		const written = await writeReading(ctx, plans, i);
 		if ("doubt" in written) doubt ??= written.doubt;
-		else if ("conflict" in written) conflicts.push(written.conflict);
-		else {
+		else if ("conflict" in written) {
+			conflicts.push(written.conflict);
+			moved ||= written.moved;
+		} else {
 			const { outcome } = written;
 			ctx.written.add(outcome.orderId);
 			const first = outcomes.get(outcome.orderId);
@@ -686,22 +736,16 @@ export async function applyReadings(
 		result,
 		orderIds: all.map((o) => o.orderId),
 		...(doubt ? { doubt } : {}),
-		...(conflicts.length ? { conflicts } : {})
+		...(conflicts.length ? { conflicts, moved } : {})
 	};
 }
 
-/** Records that an admin looked at a disagreeing email and left the order alone. */
-export async function keepOrder(
+/** Records that an admin looked at a disagreeing email and left these orders alone. */
+export async function keepOrders(
 	db: DbInstance,
 	emailId: string,
-	readings: Reading[]
+	all: OrderWithParts[]
 ): Promise<Applied> {
-	const kept = new Map<string, OrderWithParts>();
-	for (const reading of readings) {
-		const order = reading.type === "none" ? null : await findOrder(db, reading);
-		if (order) kept.set(order.id, order);
-	}
-	const all = [...kept.values()];
 	for (const { id } of all) {
 		await runBatch(db, [
 			// Nothing here depends on the order's details, but others must notice the new link.

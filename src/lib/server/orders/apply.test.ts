@@ -3,8 +3,8 @@ import { eq, ne } from "drizzle-orm";
 import * as table from "$lib/server/db/schema";
 import type { DbInstance } from "$lib/server/db";
 import type { Reading, ReadingItem } from "$lib/orders/types";
-import { applyReadings, findDoubt, keepOrder } from "./apply";
-import { loadOrder } from "./store";
+import { applyReadings, findDoubt, keepOrders } from "./apply";
+import { findOrder, loadOrder } from "./store";
 import { createTestDb } from "./testDb";
 
 const now = new Date("2026-12-19T12:00:00Z");
@@ -120,6 +120,8 @@ const withBatch = (before?: () => Promise<unknown>): DbInstance => {
 };
 const orderNumbered = async (number: string) =>
 	(await allOrders()).find((o) => o.orderNumber === number)!;
+const keepOrder = async (_: DbInstance, emailId: string, [reading]: Reading[]) =>
+	keepOrders(db, emailId, [(await findOrder(db, reading))!]);
 const vendors = () => db.select().from(table.orderVendors);
 const links = () => db.select().from(table.orderEmailLinks);
 
@@ -318,7 +320,7 @@ describe("replacing", () => {
 		expect(did).toEqual(["Updated the order"]);
 		expect(result).toBe("Order S-1015: updated from this email");
 		const order = await onlyOrder();
-		expect(order).toMatchObject({ orderDate: "2026-12-11", totalCents: 27000 });
+		expect(order).toMatchObject({ orderDate: null, totalCents: 27000 });
 		expect(order.items.map((i) => i.qty)).toEqual([2, 1]);
 		expect((await links())[0].did).toBe("Created the order with 2 items, updated the order");
 
@@ -336,16 +338,62 @@ describe("replacing", () => {
 		expect(await onlyOrder()).toEqual(before);
 	});
 
-	it("clears items but no other blanks, counts a null quantity as 1, skips empty rows", async () => {
+	it("clears what the admin cleared, counts a null quantity as 1, skips empty rows", async () => {
 		const { email } = await apply([confirmation()]);
 		await apply([blank], "replace", email);
-		expect(await onlyOrder()).toMatchObject({ items: [], totalCents: 36000 });
+		expect(await onlyOrder()).toMatchObject({ items: [], totalCents: null, shippingCents: null });
 		await apply(
 			[{ ...blank, items: [{ ...NEO, qty: null }, item("", "", null, null)] }],
 			"replace",
 			email
 		);
 		expect((await onlyOrder()).items.map((i) => i.qty)).toEqual([1]);
+	});
+
+	it("leaves an amount or date that came from another email", async () => {
+		const { email } = await apply([confirmation({ orderDate: null, taxCents: null })]);
+		const second = await apply([confirmation({ taxCents: 100, discountCents: 100 })]);
+		const bare = { orderDate: null, shippingCents: null, taxCents: null, totalCents: null };
+		await apply([confirmation(bare)], "replace", email);
+		// The second email says all of these, so clearing them on the first changes nothing.
+		const kept = { orderDate: "2026-12-11", shippingCents: 0, taxCents: 100, totalCents: 36000 };
+		expect(await onlyOrder()).toMatchObject(kept);
+		await apply([confirmation(bare)], "replace", second.email);
+		expect(await onlyOrder()).toMatchObject({ ...bare, discountCents: null });
+	});
+
+	it("keeps part numbers another email added, unless the admin cleared them", async () => {
+		const unnumbered = [NEO, { ...FLEX, sku: "" }];
+		const { email } = await apply([confirmation({ items: unnumbered })]);
+		await apply([confirmation()]);
+		const skus = async () => (await onlyOrder()).items.map((i) => [i.sku, i.qty]);
+		const more = unnumbered.map((i) => ({ ...i, qty: 3 }));
+		await apply([confirmation({ items: more, totalCents: 54000 })], "replace", email);
+		expect(await skus()).toEqual([
+			["REV-S652", 3],
+			["REV-S159", 3]
+		]);
+		const cleared = more.map((i) => ({ ...i, sku: "" }));
+		await apply([confirmation({ items: cleared, totalCents: 54000 })], "replace", email);
+		expect(await skus()).toEqual([
+			["", 3],
+			["REV-S159", 3]
+		]);
+	});
+
+	it("writes nothing when an order moved since it was compared", async () => {
+		const { email, orderIds } = await apply([confirmation()]);
+		const [orderId] = orderIds;
+		const fixed = [confirmation({ totalCents: 5 }), confirmation({ orderNumber: "S-2" })];
+		const save = (version: number) =>
+			applyReadings(db, email, fixed, "replace", { compared: [{ orderId, version }] });
+		expect(await save(4)).toMatchObject({
+			moved: true,
+			conflicts: [{ orderId, version: 0, changes: [{ field: "Receipt total", next: "$0.05" }] }]
+		});
+		expect(await onlyOrder()).toMatchObject({ totalCents: 36000, version: 0 });
+		expect((await save(0)).conflicts).toBeUndefined();
+		expect(await allOrders()).toHaveLength(2);
 	});
 
 	it("saves an order without a number once", async () => {
@@ -515,7 +563,7 @@ describe("replacing", () => {
 	});
 });
 
-describe("keepOrder", () => {
+describe("keepOrders", () => {
 	const wrong = confirmation({ items: [NEO, { ...FLEX, qty: 1 }], totalCents: 27000 });
 
 	it("links the email without changing the order", async () => {

@@ -1,11 +1,11 @@
 import type { DbInstance } from "$lib/server/db";
 import { changedKinds, compareReading, type OrderSnapshot } from "$lib/orders/compare";
 import { formatCents } from "$lib/orders/format";
-import { orderKey } from "$lib/orders/text";
+import { listed, orderKey } from "$lib/orders/text";
 import { checkTotal } from "$lib/orders/totals";
 import type { Reading } from "$lib/orders/types";
 import { findOrder, UNKNOWN_VENDOR, vendorNameKey, vendorOf, type Vendor } from "./store";
-import { cleanNumber, hasNumber, listed, orderName } from "./wording";
+import { cleanNumber, hasNumber, orderName } from "./wording";
 
 export type Doubt = {
 	status: "Needs review" | "Couldn’t read";

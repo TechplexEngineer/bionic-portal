@@ -69,3 +69,20 @@ export const itemsUnder = (rows: ItemRow[], reading: Reading): ItemRow[] => {
 			: row;
 	});
 };
+
+/**
+ * A blank part number of an email that never had one says nothing: the order's may come from
+ * another email. One the email had before was cleared on purpose.
+ */
+export const keepPartNumbers = (
+	current: ItemRow[],
+	rows: ItemRow[],
+	before: ItemRow[]
+): ItemRow[] => {
+	const now = pairItems(current, rows);
+	const had = pairItems(before, rows);
+	return rows.map((row, j) => {
+		if (row.sku || before[had.find((p) => p[1] === j)?.[0] ?? -1]?.sku) return row;
+		return { ...row, sku: current[now.find((p) => p[1] === j)?.[0] ?? -1]?.sku ?? "" };
+	});
+};

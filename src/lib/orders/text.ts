@@ -75,3 +75,7 @@ export const orderKey = (vendor: string, number: string | null): string | null =
 	const n = compactKey(number ?? "");
 	return n ? `${vendorKey(vendor)}/${n}` : null;
 };
+
+/** "a", "a and b", "a, b and c". */
+export const listed = (parts: string[]): string =>
+	parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;

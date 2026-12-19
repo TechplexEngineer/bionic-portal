@@ -18,11 +18,18 @@ import { formatCents, localDate } from "$lib/orders/format";
 import { toDraft, visibleDraft } from "$lib/orders/review";
 import { orderKey } from "$lib/orders/text";
 import type { EmailStatus, Reading } from "$lib/orders/types";
-import { applyReadings, findDoubt, keepOrder, type Confirmed, type Conflict } from "./apply";
+import {
+	applyReadings,
+	findDoubt,
+	keepOrders,
+	type Applied,
+	type Confirmed,
+	type Conflict
+} from "./apply";
 import { inChunks } from "./batch";
 import { needsOrder, settleVendor } from "./doubts";
 import { findOrder, loadOrder, vendorOf, type OrderWithParts } from "./store";
-import { CLAIM_MS, claimIsFree, senderVendor, TO_REVIEW, vendorSender } from "./waiting";
+import { BODY_ONLY, CLAIM_MS, claimIsFree, senderVendor, TO_REVIEW, vendorSender } from "./waiting";
 import { cleanNumber, hasNumber } from "./wording";
 
 export type { Conflict } from "./apply";
@@ -92,7 +99,8 @@ export async function loadEmails(
 // What saving readings would change on orders
 // ---------------------------------------------------------------------------
 
-type Target = { order: OrderWithParts; reading: Reading };
+/** `reading` is what all of `parts`, the email's readings about this order, say together. */
+type Target = { order: OrderWithParts; reading: Reading; parts: Reading[] };
 
 const NOT_IN_EMAIL = "Not in this email";
 
@@ -149,27 +157,39 @@ async function findTargets(
 				.map((o) => ({ o, n: compareReading(o, reading).length }))
 				.sort((a, b) => a.n - b.n)[0]?.o ?? null;
 		if (!order) continue;
-		const first = targets.get(order.id)?.reading;
-		if (!first) targets.set(order.id, { order, reading });
-		else targets.set(order.id, { order, reading: combineReadings(first, reading) });
+		const first = targets.get(order.id);
+		targets.set(order.id, {
+			order,
+			reading: first ? combineReadings(first.reading, reading) : reading,
+			parts: [...(first?.parts ?? []), reading]
+		});
 	}
 	return targets;
 }
+
+type Comparison = {
+	conflicts: Conflict[];
+	/** Every order the readings lead to, by id. */
+	targets: Map<string, Target>;
+	/** The readings that are not about an order in conflict. */
+	others: Reading[];
+};
 
 /**
  * What storing `readings` would change on orders whose values the admin can't have seen in the
  * form: the form starts from what the email says, so that is every order which says otherwise now,
  * whoever changed it. Compared with the orders as they are at this moment.
  */
-async function findConflicts(
+async function compareOrders(
 	db: DbInstance,
 	email: Pick<Email, "id" | "readings">,
 	readings: Reading[]
-): Promise<Conflict[]> {
+): Promise<Comparison> {
 	const own = await loadOwn(db, email.id);
 	const before = await findTargets(db, email.readings, own);
+	const targets = await findTargets(db, readings, own);
 	const conflicts: Conflict[] = [];
-	for (const { order, reading } of (await findTargets(db, readings, own)).values()) {
+	for (const { order, reading } of targets.values()) {
 		const shown = before.get(order.id);
 		const isOwn = own.some((o) => o.id === order.id);
 		if (isOwn && shown && !changesTo(order, shown.reading).length) continue;
@@ -183,13 +203,16 @@ async function findConflicts(
 			changes
 		});
 	}
-	return conflicts;
+	const shown = conflicts.flatMap((c) => targets.get(c.orderId)!.parts);
+	return {
+		conflicts,
+		targets,
+		others: readings.filter((r) => r.type !== "none" && !shown.includes(r))
+	};
 }
 
-const unconfirmed = (conflicts: Conflict[], confirmed: Confirmed[]) =>
-	conflicts.filter(
-		(c) => !confirmed.some((k) => k.orderId === c.orderId && k.version === c.version)
-	);
+const allConfirmed = (conflicts: Conflict[], confirmed: Confirmed[]) =>
+	conflicts.every((c) => confirmed.some((k) => k.orderId === c.orderId && k.version === c.version));
 
 // ---------------------------------------------------------------------------
 // One email
@@ -257,6 +280,11 @@ async function loadRelated(db: DbInstance, email: Email) {
 	};
 }
 
+const named = (reading: Reading) => {
+	const number = cleanNumber(reading.orderNumber);
+	return number ? `order ${number}` : "an order without a number";
+};
+
 export async function loadEmail(db: DbInstance, id: string) {
 	const [email] = await db.select().from(orderEmails).where(eq(orderEmails.id, id)).limit(1);
 	if (!email) return null;
@@ -273,12 +301,18 @@ export async function loadEmail(db: DbInstance, id: string) {
 	// The order may have changed since the email was held, so both are worked out again.
 	const waits = TO_REVIEW.includes(email.status);
 	let { reason } = email;
+	const { conflicts, others } = waits
+		? await compareOrders(db, email, email.readings)
+		: { conflicts: [], others: [] };
 	if (email.status === "Needs review" && email.readings.length) {
 		const vendors = await db.select().from(orderVendors);
 		const { doubt } = settleVendor(email.readings, senderVendor(email, vendors), vendors);
-		reason =
-			(doubt ?? (await findDoubt(db, email.readings)))?.reason ??
-			"This email can be used now. Save it to finish.";
+		const notes = [
+			(doubt ?? (await findDoubt(db, email.readings)))?.reason,
+			// Nothing here can tell whether the file was checked.
+			email.reason.includes(BODY_ONLY) && BODY_ONLY
+		];
+		reason = notes.filter(Boolean).join(" ") || "This email can be used now. Save it to finish.";
 	}
 	return {
 		id: email.id,
@@ -292,7 +326,9 @@ export async function loadEmail(db: DbInstance, id: string) {
 		version: email.version,
 		beingRead: email.status === "New" && isHeld(email),
 		drafts: email.readings.map(toDraft),
-		conflicts: waits ? await findConflicts(db, email, email.readings) : [],
+		conflicts,
+		/** Orders that come with the ones in conflict, such as "order S-2". */
+		others: conflicts.length ? [...new Set(others.map(named))] : [],
 		related: await loadRelated(db, email),
 		attachments
 	};
@@ -425,6 +461,31 @@ const asShown = (readings: Reading[]) =>
 		)
 	);
 
+/**
+ * Brings the orders in line with the readings once the admin agreed to every difference. An order
+ * that changes while this runs is compared again, so nothing is replaced unseen.
+ */
+async function applyCompared(
+	db: DbInstance,
+	email: Email,
+	readings: Reading[],
+	confirmed: Confirmed[]
+): Promise<{ ok: true; applied: Applied } | Refusal> {
+	const sender = { id: email.id, fromAddress: await vendorSender(db, email) };
+	for (let attempt = 0; attempt < 3; attempt++) {
+		const { conflicts, targets } = await compareOrders(db, email, readings);
+		if (!allConfirmed(conflicts, confirmed)) return differs(conflicts);
+		const compared = [...targets.values()].map(({ order }) => ({
+			orderId: order.id,
+			version: order.version
+		}));
+		const applied = await applyReadings(db, sender, readings, "replace", { confirmed, compared });
+		if (!applied.conflicts?.length) return { ok: true, applied };
+		if (!applied.moved) return differs(applied.conflicts);
+	}
+	return refuse(409, "The order keeps changing right now. Try again in a moment.");
+}
+
 /** Stores what the admin typed as what the email says, and brings the orders in line with it. */
 export async function saveReview(
 	db: DbInstance,
@@ -432,13 +493,12 @@ export async function saveReview(
 ): Promise<ReviewResult> {
 	const { readings, confirmed = [] } = request;
 	return whileHeld(db, request, async (email) => {
-		const all = await findConflicts(db, email, readings);
-		const conflicts = unconfirmed(all, confirmed);
-		if (conflicts.length) return differs(conflicts);
+		const { conflicts } = await compareOrders(db, email, readings);
+		if (!allConfirmed(conflicts, confirmed)) return differs(conflicts);
 
 		const changed = asShown(readings) !== asShown(email.readings);
 		const waited = WAITING.includes(email.status);
-		if (!changed && !waited && !all.length) {
+		if (!changed && !waited && !conflicts.length) {
 			return { ok: true, status: email.status as EmailStatus, result: email.result };
 		}
 		const own = await loadOwn(db, email.id);
@@ -449,9 +509,9 @@ export async function saveReview(
 		}
 
 		// Before the readings are stored: the old ones tell what was corrected.
-		const sender = { id: email.id, fromAddress: await vendorSender(db, email) };
-		const applied = await applyReadings(db, sender, readings, "replace", { confirmed });
-		if (applied.conflicts?.length) return differs(applied.conflicts);
+		const done = await applyCompared(db, email, readings, confirmed);
+		if (!done.ok) return done;
+		const { applied } = done;
 		const isNone = readings.every((r) => r.type === "none");
 		return {
 			ok: true,
@@ -462,6 +522,10 @@ export async function saveReview(
 	});
 }
 
+const OTHER_UNCLEAR = refuse(
+	409,
+	"This email also has another order that needs a look. Choose “Edit by hand”."
+);
 const NOTHING_READ = refuse(400, "There is nothing to use yet. Enter the order by hand.");
 
 /** Uses the email as it was read, also where the order says something else. */
@@ -479,50 +543,42 @@ export async function updateFromEmail(
 				"Some quantities weren’t clear. Choose “Edit by hand” to enter them first."
 			);
 		}
-		const conflicts = unconfirmed(await findConflicts(db, email, readings), confirmed);
-		if (conflicts.length) return differs(conflicts);
-		const sender = { id: email.id, fromAddress: await vendorSender(db, email) };
-		const applied = await applyReadings(db, sender, readings, "replace", { confirmed });
-		if (applied.conflicts?.length) return differs(applied.conflicts);
+		const { conflicts, others } = await compareOrders(db, email, readings);
+		if (!allConfirmed(conflicts, confirmed)) return differs(conflicts);
+		// The admin was shown the orders in conflict, not what is wrong with the others.
+		if (await findDoubt(db, others)) return OTHER_UNCLEAR;
+		const done = await applyCompared(db, email, readings, confirmed);
+		if (!done.ok) return done;
 		return {
 			ok: true,
 			status: "Reviewed",
-			result: applied.result,
-			store: { readings, orderIds: applied.orderIds }
+			result: done.applied.result,
+			store: { readings, orderIds: done.applied.orderIds }
 		};
 	});
 }
 
-/** Leaves the orders this email disagrees with alone. An order it has that is new is still made. */
+/** Leaves the orders this email disagrees with alone. Its other orders are used as they were read. */
 export async function keepAsIs(db: DbInstance, request: ReviewRequest): Promise<ReviewResult> {
 	return whileHeld(db, request, async (email) => {
-		const known: Reading[] = [];
-		const fresh: Reading[] = [];
-		for (const reading of email.readings) {
-			if (reading.type === "none") continue;
-			((await findOrder(db, reading)) ? known : fresh).push(reading);
-		}
-		if (!known.length) return NOTHING_READ;
-		const results: string[] = [];
-		const orderIds: string[] = [];
-		if (fresh.length) {
-			const unclear = refuse(
-				409,
-				"This email also has another order that needs a look. Choose “Edit by hand”."
-			);
-			if (await findDoubt(db, fresh)) return unclear;
+		const { readings } = email;
+		const { conflicts, targets, others } = await compareOrders(db, email, readings);
+		if (!conflicts.length && !others.length) return NOTHING_READ;
+		const done: Applied[] = [];
+		if (others.length) {
+			if (await findDoubt(db, others)) return OTHER_UNCLEAR;
 			const sender = { id: email.id, fromAddress: await vendorSender(db, email) };
-			const applied = await applyReadings(db, sender, fresh, "fill");
-			if (applied.doubt) return unclear;
-			results.push(applied.result);
-			orderIds.push(...applied.orderIds);
+			const applied = await applyReadings(db, sender, others, "fill");
+			if (applied.doubt) return OTHER_UNCLEAR;
+			done.push(applied);
 		}
-		const kept = await keepOrder(db, email.id, known);
+		const kept = conflicts.map((c) => targets.get(c.orderId)!.order);
+		if (kept.length) done.unshift(await keepOrders(db, email.id, kept));
 		return {
 			ok: true,
 			status: "Reviewed",
-			result: [kept.result, ...results].join(". "),
-			store: { readings: email.readings, orderIds: [...kept.orderIds, ...orderIds] }
+			result: done.map((d) => d.result).join(". "),
+			store: { readings, orderIds: done.flatMap((d) => d.orderIds) }
 		};
 	});
 }

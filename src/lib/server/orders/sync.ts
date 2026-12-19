@@ -23,7 +23,7 @@ import {
 } from "./gmailMessage";
 import { isQuotaError, pdfToText, readEmail, type ReaderAi } from "./reader";
 import { bareAddress } from "./vendorMatch";
-import { claimIsFree, namedVendor, senderVendor, vendorSender } from "./waiting";
+import { BODY_ONLY, claimIsFree, namedVendor, senderVendor, vendorSender } from "./waiting";
 
 export type SyncEnv = GmailEnv & {
 	AI?: Pick<ReaderAi, "run" | "toMarkdown">;
@@ -371,8 +371,6 @@ const PDF_FAILED = couldNotRead(
 	"The app couldn’t open the attached PDF. Enter the order from the PDF.",
 	"The PDF couldn’t be opened"
 );
-const BODY_ONLY =
-	"The attached PDF couldn’t be read, so these details come from the email’s text alone. Check them against the PDF.";
 const NO_TEXT = couldNotRead(
 	"This email has no text the app can read. Enter the order by hand.",
 	"No text found"
