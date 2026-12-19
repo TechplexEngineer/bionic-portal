@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { enhance } from "$app/forms";
+	import type { SubmitFunction } from "@sveltejs/kit";
 	import { formatCents, formatUnitPrice, shortDate } from "$lib/orders/format";
 	import { STATUS_BADGES } from "$lib/orders/status";
 	import type { OrderView } from "$lib/server/orders/queries";
@@ -11,8 +12,17 @@
 		open: boolean;
 		problem: string;
 		ontoggle: () => void;
+		/** After the list was loaded again, which may have moved or removed this row. */
+		onarrived: () => void;
 	}
-	let { order, today, isAdmin, open, problem, ontoggle }: Props = $props();
+	let { order, today, isAdmin, open, problem, ontoggle, onarrived }: Props = $props();
+
+	const arrive: SubmitFunction =
+		() =>
+		async ({ result, update }) => {
+			await update({ reset: false });
+			if (result.type === "success") onarrived();
+		};
 
 	const money = (cents: number | null) => (cents === null ? "" : formatCents(cents));
 </script>
@@ -114,7 +124,7 @@
 					>
 				{/if}
 				{#if isAdmin && order.canMarkArrived}
-					<form method="POST" action="/orders?/arrived" use:enhance>
+					<form method="POST" action="/orders?/arrived" use:enhance={arrive}>
 						<input type="hidden" name="id" value={order.id} />
 						<button type="submit" class="btn btn-outline-primary btn-sm">Mark as arrived</button>
 					</form>

@@ -165,6 +165,13 @@ describe("one email", () => {
 		});
 	});
 
+	it("counts a file as missing when the file store can't be asked", async () => {
+		const head = vi.spyOn(bucket, "head").mockRejectedValue(new Error("R2 down"));
+		const { email: shown } = (await load(event("user"))) as { email: { files: object[] } };
+		expect(shown.files).toMatchObject([{ missing: true }, { missing: true }, { missing: true }]);
+		head.mockRestore();
+	});
+
 	it("saves under the admin's name and goes back to the list", async () => {
 		const given = event("admin") as { locals: App.Locals };
 		const name = given.locals.user!.username.split("@")[0];

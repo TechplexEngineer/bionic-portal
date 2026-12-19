@@ -22,6 +22,12 @@
 .orders-theme .nav-pills {
 	--bs-nav-pills-link-active-bg: #154733;
 }
+/* Bootstrap makes the text of clickable rows gray. */
+.orders-theme .list-group {
+	--bs-list-group-action-color: var(--bs-body-color);
+	--bs-list-group-action-hover-color: var(--bs-body-color);
+	--bs-list-group-action-active-color: var(--bs-body-color);
+}
 .orders-theme .btn-outline-primary {
 	--bs-btn-color: #154733;
 	--bs-btn-border-color: #154733;

@@ -150,6 +150,15 @@ describe("saveTracker", () => {
 		expect((await order(db)).status).toBe("Shipped");
 	});
 
+	it("raises the order's version only when it changes the order", async () => {
+		const db = await seed();
+		await saveTracker(db, tracker());
+		expect(await order(db)).toMatchObject({ status: "Shipped", version: 1 });
+		const later = { status: "out_for_delivery", updated_at: "2026-12-18T12:00:00Z" };
+		expect(await saveTracker(db, tracker(later))).toBe(1);
+		expect((await order(db)).version).toBe(1);
+	});
+
 	it("takes the delivery day from the last delivered detail as a New York date", async () => {
 		const db = await seed();
 		await saveTracker(
@@ -330,6 +339,25 @@ describe("registerParcels", () => {
 });
 
 describe("refreshParcels", () => {
+	it("skips parcels that are finished and orders a person marked as arrived", async () => {
+		const numbers = ["1", "2", "3", "4", "5"];
+		const db = await seed({ parcels: numbers });
+		const states = ["delivered", "return_to_sender", "failure", "cancelled", "in_transit"];
+		for (const [i, status] of states.entries()) {
+			await db
+				.update(orderParcels)
+				.set({ easypostId: `trk_${i}`, status })
+				.where(eq(orderParcels.id, `p${i + 1}`));
+		}
+		const fn = vi.fn(
+			async (url: string) => new Response(JSON.stringify(tracker({ id: url.split("/").pop()! })))
+		);
+		expect(await refreshParcels(db, fn as never, "K")).toEqual({ refreshed: 1, failed: 0 });
+		expect(fn.mock.calls[0][0]).toContain("trk_4");
+		await db.update(orders).set({ arrivedBy: "Maya", status: "Delivered" });
+		expect(await refreshParcels(db, fn as never, "K")).toEqual({ refreshed: 0, failed: 0 });
+	});
+
 	it("asks about undelivered parcels, oldest check first, and survives a failure", async () => {
 		const db = await seed({ parcels: ["1Z999", "1Z888", "1Z777"] });
 		await db

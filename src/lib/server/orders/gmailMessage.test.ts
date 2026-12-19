@@ -111,7 +111,7 @@ describe("parseMessage", () => {
 		]);
 	});
 
-	it("skips logos, oversize files and unnamed parts, keeps small inline data", () => {
+	it("skips logos and unnamed parts, notes oversize files, keeps small inline data", () => {
 		const parsed = parseMessage(
 			message({
 				mimeType: "multipart/related",
@@ -134,6 +134,12 @@ describe("parseMessage", () => {
 			})
 		);
 		expect(parsed.attachments).toEqual([
+			{
+				tooLarge: true,
+				filename: "huge.pdf",
+				contentType: "application/pdf",
+				size: 10 * 1024 * 1024 + 1
+			},
 			{ data: b64("jpegbytes"), filename: "photo.jpg", contentType: "image/jpeg", size: 9 }
 		]);
 	});

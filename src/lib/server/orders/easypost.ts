@@ -1,4 +1,4 @@
-import { and, asc, eq, lt, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, lt, ne, notInArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { DbInstance } from "$lib/server/db";
 import { orderParcels, orders } from "$lib/server/db/schema";
@@ -10,6 +10,8 @@ const API = "https://api.easypost.com/v2/trackers";
 const TIMEOUT_MS = 10_000;
 const MAX_ATTEMPTS = 5;
 const REGISTER_WINDOW_DAYS = 45;
+/** Nothing more will happen to these: delivered, going back, lost or called off. */
+const FINISHED = ["delivered", "return_to_sender", "failure", "cancelled"];
 const SIGNATURE_PREFIX = "hmac-sha256-hex=";
 
 type Fetch = typeof fetch;
@@ -204,29 +206,33 @@ export async function saveTracker(db: DbInstance, tracker: Tracker): Promise<num
  * back; news about one that was already delivered never does.
  */
 async function recomputeOrder(db: DbInstance, orderId: string, isNew: boolean): Promise<void> {
-	const [order] = await db
-		.select({ status: orders.status, arrivedBy: orders.arrivedBy })
-		.from(orders)
-		.where(eq(orders.id, orderId));
-	if (!order || order.arrivedBy) return;
-	const parcels = await db
-		.select({ status: orderParcels.status })
-		.from(orderParcels)
-		.where(eq(orderParcels.orderId, orderId));
-	if (parcels.length === 0) return;
+	// Again when an email changed the order in between, as it may have brought another parcel.
+	for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+		const [order] = await db
+			.select({ status: orders.status, arrivedBy: orders.arrivedBy, version: orders.version })
+			.from(orders)
+			.where(eq(orders.id, orderId));
+		if (!order || order.arrivedBy) return;
+		const parcels = await db
+			.select({ status: orderParcels.status })
+			.from(orderParcels)
+			.where(eq(orderParcels.orderId, orderId));
+		if (parcels.length === 0) return;
 
-	const next = parcels.every((p) => p.status === "delivered")
-		? "Delivered"
-		: order.status === "Placed" || isNew
-			? "Shipped"
-			: order.status;
-	if (next === order.status) return;
-	await db
-		.update(orders)
-		.set({ status: next, updatedAt: new Date() })
-		.where(
-			and(eq(orders.id, orderId), eq(orders.status, order.status), sql`${orders.arrivedBy} is null`)
-		);
+		const next = parcels.every((p) => p.status === "delivered")
+			? "Delivered"
+			: order.status === "Placed" || isNew
+				? "Shipped"
+				: order.status;
+		if (next === order.status) return;
+		const changed = await db
+			.update(orders)
+			.set({ status: next, updatedAt: new Date(), version: order.version + 1 })
+			.where(and(eq(orders.id, orderId), eq(orders.version, order.version)))
+			.returning({ id: orders.id });
+		if (changed.length) return;
+	}
+	throw new Error("The order kept changing.");
 }
 
 const cutoffDay = (today: string, days: number): string => {
@@ -287,7 +293,7 @@ export async function registerParcels(
 	return { registered, failed };
 }
 
-/** Asks EasyPost about undelivered parcels, the longest unchecked first. */
+/** Asks EasyPost about parcels still on their way, the longest unchecked first. */
 export async function refreshParcels(
 	db: DbInstance,
 	fetchFn: Fetch,
@@ -297,7 +303,14 @@ export async function refreshParcels(
 	const rows = await db
 		.select({ easypostId: orderParcels.easypostId })
 		.from(orderParcels)
-		.where(and(sql`${orderParcels.easypostId} is not null`, ne(orderParcels.status, "delivered")))
+		.innerJoin(orders, eq(orders.id, orderParcels.orderId))
+		.where(
+			and(
+				sql`${orderParcels.easypostId} is not null`,
+				notInArray(orderParcels.status, FINISHED),
+				isNull(orders.arrivedBy)
+			)
+		)
 		.orderBy(asc(orderParcels.carrierUpdatedAt))
 		.limit(limit);
 	const ids = [...new Set(rows.map((r) => r.easypostId!))];

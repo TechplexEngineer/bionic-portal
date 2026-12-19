@@ -23,6 +23,8 @@ export type ParsedAttachment = {
 	filename: string;
 	contentType: string;
 	size: number;
+	/** Over the limit: it is only named, not fetched. */
+	tooLarge?: true;
 };
 
 export type ParsedMessage = {
@@ -250,9 +252,10 @@ export function parseMessage(message: GmailMessage): ParsedMessage {
 			const size = part.body?.size ?? 0;
 			const hasContent = !!(part.body?.attachmentId || part.body?.data);
 			const inlineImage = contentType !== "application/pdf" && isInline(part);
-			if (contentType && hasContent && size <= MAX_ATTACHMENT_BYTES && !inlineImage) {
+			if (contentType && hasContent && !inlineImage) {
 				const kept: ParsedAttachment = { filename, contentType, size };
-				if (part.body?.attachmentId) kept.attachmentId = part.body.attachmentId;
+				if (size > MAX_ATTACHMENT_BYTES) kept.tooLarge = true;
+				else if (part.body?.attachmentId) kept.attachmentId = part.body.attachmentId;
 				else kept.data = part.body?.data;
 				attachments.push(kept);
 			}

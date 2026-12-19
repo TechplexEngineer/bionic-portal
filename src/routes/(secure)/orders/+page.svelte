@@ -15,7 +15,9 @@
 	let q = $state("");
 	let filter = $state<(typeof FILTERS)[number]>("All");
 	let openId = $state(untrack(() => data.open));
+	let announced = $state("");
 	let field: HTMLInputElement;
+	let filters = $state<HTMLElement>();
 
 	const searching = $derived(q.trim().length > 0);
 	const results = $derived(searching ? searchParts(q, data.parts) : []);
@@ -53,6 +55,17 @@
 		row?.querySelector("button")?.focus({ preventScroll: true });
 	}
 
+	/** The button that was pressed is gone, and its row may be in another group or filtered out. */
+	async function showArrived(id: string, vendor: string) {
+		announced = "";
+		await tick();
+		announced = `${vendor} order marked as arrived.`;
+		const button =
+			document.getElementById(`order-${id}`)?.querySelector("button") ??
+			filters?.querySelector<HTMLElement>("[aria-pressed=true]");
+		button?.focus();
+	}
+
 	afterNavigate(() => {
 		if (data.open && data.orders.some((o) => o.id === data.open)) showOrder(data.open);
 	});
@@ -83,6 +96,7 @@
 </div>
 
 <main class="container-lg py-4">
+	<div class="visually-hidden" role="status">{announced}</div>
 	<div aria-live="polite">
 		{#if searching}
 			<h2 class="fs-6 fw-normal text-body-secondary mb-3">{resultLine}</h2>
@@ -100,7 +114,12 @@
 			</div>
 		{/if}
 	{:else if data.orders.length}
-		<div class="nav nav-pills gap-1 mb-4" role="group" aria-label="Filter by status">
+		<div
+			class="nav nav-pills gap-1 mb-4"
+			role="group"
+			aria-label="Filter by status"
+			bind:this={filters}
+		>
 			{#each FILTERS as name (name)}
 				{@const on = name === filter}
 				<button
@@ -130,6 +149,7 @@
 								? (form.message ?? "")
 								: ""}
 							ontoggle={() => (openId = order.id === openId ? null : order.id)}
+							onarrived={() => showArrived(order.id, order.vendor)}
 						/>
 					{/each}
 				</div>

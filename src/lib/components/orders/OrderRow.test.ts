@@ -3,7 +3,14 @@ import { describe, expect, it, vi } from "vitest";
 import type { OrderView } from "$lib/server/orders/queries";
 import OrderRow from "./OrderRow.svelte";
 
-vi.mock("$app/forms", () => ({ enhance: () => ({}) }));
+type Finish = (input: { result: object; update: () => Promise<void> }) => Promise<void>;
+const sent = vi.hoisted(() => ({ submit: null as null | (() => unknown) }));
+vi.mock("$app/forms", () => ({
+	enhance: (_: HTMLElement, submit: typeof sent.submit) => {
+		sent.submit = submit;
+		return {};
+	}
+}));
 
 const order: OrderView = {
 	id: "o2",
@@ -32,7 +39,14 @@ const order: OrderView = {
 };
 const show = (over: object = {}, orderOver: Partial<OrderView> = {}) => {
 	const ontoggle = vi.fn();
-	const props = { today: "2026-12-18", isAdmin: true, open: true, problem: "", ontoggle };
+	const props = {
+		today: "2026-12-18",
+		isAdmin: true,
+		open: true,
+		problem: "",
+		ontoggle,
+		onarrived: () => {}
+	};
 	render(OrderRow, { ...props, ...over, order: { ...order, ...orderOver } });
 	return ontoggle;
 };
@@ -86,6 +100,17 @@ describe("OrderRow", () => {
 		show({ isAdmin: false }, { canMarkArrived: true });
 		expect(screen.queryByText("Correct this order")).toBeNull();
 		expect(screen.queryByText("Mark as arrived")).toBeNull();
+	});
+
+	it("tells the page once it is marked as arrived, after the list changed", async () => {
+		const onarrived = vi.fn();
+		show({ onarrived }, { canMarkArrived: true });
+		const finish = sent.submit!() as Finish;
+		const update = vi.fn(async () => expect(onarrived).not.toHaveBeenCalled());
+		await finish({ result: { type: "failure" }, update });
+		expect(onarrived).not.toHaveBeenCalled();
+		await finish({ result: { type: "success" }, update });
+		expect(onarrived).toHaveBeenCalledOnce();
 	});
 
 	it("shows why marking it failed", () => {

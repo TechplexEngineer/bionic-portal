@@ -7,6 +7,7 @@
 <script lang="ts">
 	import { page } from "$app/stores";
 	import { tools } from "$lib/components/routes";
+	import { canSeeOrders } from "$lib/orders/access";
 	import md5 from "md5";
 	import userIcon from "@fortawesome/fontawesome-free/svgs/solid/user.svg";
 
@@ -71,7 +72,7 @@
 							href="/compete">Events</a
 						>
 					</li>
-					{#if ["user", "mentor", "admin"].includes(user.role)}
+					{#if canSeeOrders(user)}
 						<li class="nav-item">
 							<a
 								class="nav-link {$page.url.pathname.startsWith('/orders') ? 'active' : ''}"

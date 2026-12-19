@@ -28,6 +28,8 @@ export const parcelKeys = (reading: Reading) =>
 export async function otherEmails(db: DbInstance, orderId: string, emailId: string) {
 	const rows = await db
 		.select({
+			emailId: orderEmailLinks.emailId,
+			did: orderEmailLinks.did,
 			readings: orderEmails.readings,
 			applied: orderEmailLinks.applied,
 			status: orderEmails.status,
@@ -41,7 +43,7 @@ export async function otherEmails(db: DbInstance, orderId: string, emailId: stri
 		.filter((r) => r.applied)
 		.sort((a, b) => corrected(b) - corrected(a) || b.receivedAt.getTime() - a.receivedAt.getTime());
 	return {
-		count: rows.length,
+		kept: rows.filter((r) => !r.applied).map(({ emailId, did }) => ({ emailId, did })),
 		applied: applied.length,
 		readings: applied.map((r) => r.readings.filter((x) => x.type !== "none")),
 		tracking: new Set(applied.flatMap((r) => r.readings.flatMap(parcelKeys)))
@@ -68,24 +70,25 @@ export const guard = (
 		.set({ ...changes, version: nextVersion(order.version) })
 		.where(eq(orders.id, order.id));
 
-/** Takes this email off an order, and deletes the order when no other email is linked to it. */
+/**
+ * Takes this email off an order, and deletes the order when no other email was used for it. Links
+ * of emails it was only kept for go with it.
+ */
 export const unlink = (db: DbInstance, emailId: string, orderId: string): Statement[] => [
 	db
 		.delete(orderEmailLinks)
 		.where(and(eq(orderEmailLinks.emailId, emailId), eq(orderEmailLinks.orderId, orderId))),
-	db
-		.delete(orders)
-		.where(
-			and(
-				eq(orders.id, orderId),
-				notExists(
-					db
-						.select({ emailId: orderEmailLinks.emailId })
-						.from(orderEmailLinks)
-						.where(eq(orderEmailLinks.orderId, orderId))
-				)
+	db.delete(orders).where(
+		and(
+			eq(orders.id, orderId),
+			notExists(
+				db
+					.select({ emailId: orderEmailLinks.emailId })
+					.from(orderEmailLinks)
+					.where(and(eq(orderEmailLinks.orderId, orderId), eq(orderEmailLinks.applied, true)))
 			)
 		)
+	)
 ];
 
 /** Part requests matched by hand to a line of a deleted order follow it to the order it became. */
@@ -201,8 +204,8 @@ export async function planLeave(
 
 /**
  * Moves this email from one order to another, with its parcels and what is known about them. When
- * no other email is on the old order everything moves and the order goes away; otherwise only the
- * parcels this email alone named leave it.
+ * no other email was used for the old order everything moves, also the links of emails it was kept
+ * for, and the order goes away; otherwise only the parcels this email alone named leave it.
  */
 export async function planMove(
 	db: DbInstance,
@@ -225,7 +228,7 @@ export async function planMove(
 }> {
 	const { emailId, from, orderId, current, named, mine, stored } = input;
 	const others = await otherEmails(db, from.id, emailId);
-	const emptied = others.count === 0;
+	const emptied = others.applied === 0;
 	const leaving = emptied ? from.parcels : soleParcels(from, mine, others);
 	// A corrected tracking number takes the place of the one this email brought earlier.
 	const moving = leaving.filter(
@@ -254,6 +257,12 @@ export async function planMove(
 			...deleteParcels(
 				db,
 				leaving.filter((p) => !moving.includes(p))
+			),
+			...(emptied ? inChunks(others.kept, 20) : []).map((links) =>
+				db
+					.insert(orderEmailLinks)
+					.values(links.map((link) => ({ ...link, orderId, applied: false })))
+					.onConflictDoNothing()
 			),
 			...unlink(db, emailId, from.id),
 			...repointRequests(db, from.id, orderId)

@@ -291,6 +291,39 @@ describe("saveReview", () => {
 		});
 	});
 
+	it("says so when another admin is saving the same email", async () => {
+		const id = await addEmail("Needs review", [reading()], { claimedAt: new Date() });
+		expect(await saveReview(db, ask(id, { readings: [reading()] }))).toEqual({
+			ok: false,
+			status: 409,
+			message: "This email is being saved right now. Try again in a moment."
+		});
+	});
+
+	it("compares the order of an email also when its number is corrected", async () => {
+		const id = await addRead([reading()]);
+		await db.update(table.orderItems).set({ qty: 5 });
+		const readings = [reading({ orderNumber: "S-9" })];
+		const first = await saveReview(db, ask(id, { readings }));
+		expect(first).toMatchObject({
+			conflicts: [{ changes: [{ field: "Quantity of Timing belt", now: "5", next: "2" }] }]
+		});
+		expect(await saveReview(db, ask(id, { readings, confirmed: shownOf(first) }))).toMatchObject({
+			ok: true
+		});
+		expect((await allOrders()).map((o) => o.orderNumber)).toEqual(["S-9"]);
+		expect(await items()).toEqual([["Timing belt", 2, 1000]]);
+	});
+
+	it("doesn't compare a corrected number when other emails hold on to the old order", async () => {
+		await addRead([reading()]);
+		const id = await addRead([reading()]);
+		await db.update(table.orderItems).set({ qty: 5 });
+		const readings = [reading({ orderNumber: "S-9" })];
+		expect(await saveReview(db, ask(id, { readings }))).toMatchObject({ ok: true });
+		expect(await allOrders()).toHaveLength(2);
+	});
+
 	it("lets only one of two admins through", async () => {
 		const id = await addEmail("Needs review", [reading({ totalCents: 1 })]);
 		const done = await Promise.all([

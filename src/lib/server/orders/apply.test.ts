@@ -985,6 +985,33 @@ describe("correcting an order other emails share", () => {
 describe("what an order keeps when an email leaves it", () => {
 	const none = [{ ...blank, type: "none" as const }];
 
+	it("is removed with its last used email, though another one was kept on it", async () => {
+		const { email } = await apply([confirmation()]);
+		const wrong = confirmation({ totalCents: 1 });
+		const keeper = await addEmail([wrong]);
+		await keepOrder(db, keeper.id, [wrong]);
+		await apply(none, "replace", email);
+		expect(await allOrders()).toEqual([]);
+		expect(await links()).toEqual([]);
+	});
+
+	it("takes the kept email along when its last used email moves", async () => {
+		await apply([confirmation({ orderNumber: "S-3" })]);
+		const { email } = await apply([confirmation({ parcels: [UPS] })]);
+		const wrong = confirmation({ totalCents: 1 });
+		const keeper = await addEmail([wrong]);
+		await keepOrder(db, keeper.id, [wrong]);
+		const moved = confirmation({ orderNumber: "S-3", parcels: [UPS] });
+		await applyReadings(withBatch(), email, [moved], "replace");
+		const order = await onlyOrder();
+		expect(order).toMatchObject({ orderNumber: "S-3", parcels: [{ carrier: "UPS" }] });
+		expect((await links()).find((l) => l.emailId === keeper.id)).toMatchObject({
+			orderId: order.id,
+			did: "Kept the order as it was",
+			applied: false
+		});
+	});
+
 	it("goes back to Placed without the shipping email", async () => {
 		await apply([confirmation()]);
 		const { email } = await apply([shipping({ delivered: true, parcels: [] })]);

@@ -9,9 +9,12 @@ import { forwardedSender, matchVendorByAddress } from "./vendorMatch";
 /** Emails a person has to look at. They have changed nothing yet. */
 export const TO_REVIEW: string[] = ["Needs review", "Couldn’t read"] satisfies EmailStatus[];
 
-/** Added to the reason when a file couldn't be used, whatever else is doubtful. */
+/** These end the reason when a file couldn't be used, whatever else is doubtful. */
 export const BODY_ONLY =
 	"The attached PDF couldn’t be read, so these details come from the email’s text alone. Check them against the PDF.";
+
+export const WITHOUT_FILE =
+	"An attached file was too large for the app, so these details come without it. Check them against the file in Gmail.";
 
 /** How long a sync or an admin holds an email before others may take over. */
 export const CLAIM_MS = 10 * 60_000;

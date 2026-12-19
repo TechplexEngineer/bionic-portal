@@ -1,17 +1,10 @@
 import { error } from "@sveltejs/kit";
 import { eq } from "drizzle-orm";
+import { canSeeOrders } from "$lib/orders/access";
 import type { DbInstance } from "$lib/server/db";
 import { mentorProfiles, students } from "$lib/server/db/schema";
 
 type OrdersUser = NonNullable<App.Locals["user"]>;
-
-const ORDERS_ROLES = ["user", "mentor", "admin"];
-
-// The legacy `mentorApproved` flag is not part of the session user and nothing else in the app
-// gates on it, so any mentor with a session may use orders.
-export function canSeeOrders(user: { role: string } | null | undefined): boolean {
-	return !!user && ORDERS_ROLES.includes(user.role);
-}
 
 export function requireOrdersUser(locals: Pick<App.Locals, "user">): OrdersUser {
 	const user = locals.user;

@@ -193,6 +193,21 @@ describe("EmailReview", () => {
 		vi.unstubAllGlobals();
 	});
 
+	it("takes new data while nothing was typed, and keeps what was typed after that", async () => {
+		const { rerender } = render(EmailReview, props());
+		const number = () => screen.getByLabelText("Order number");
+		const drafts = [toDraft({ ...reading, orderNumber: "S-2" })];
+		await rerender(props({ drafts, version: 8, reason: "New reason." }));
+		expect(number()).toHaveValue("S-2");
+		expect(screen.getByText("New reason.")).toBeInTheDocument();
+		expect(document.querySelector("input[name=version]")).toHaveValue("8");
+
+		await fireEvent.input(number(), { target: { value: "S-3" } });
+		await rerender(props({ version: 9 }));
+		expect(number()).toHaveValue("S-3");
+		expect(document.querySelector("input[name=version]")).toHaveValue("8");
+	});
+
 	it("shows why a save was refused", () => {
 		render(EmailReview, props({}, { form: { message: "Someone else just changed this email." } }));
 		expect(screen.getByRole("alert")).toHaveTextContent("Someone else just changed");

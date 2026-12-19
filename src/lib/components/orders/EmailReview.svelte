@@ -6,16 +6,13 @@
 	import { shortDate } from "$lib/orders/format";
 	import { blankDraft, draftTotal, EMAIL_BADGES, type Draft } from "$lib/orders/review";
 	import { listed, vendorKey } from "$lib/orders/text";
-	import type { Conflict, EmailDetail } from "$lib/server/orders/review";
+	import type { Conflict, EmailView } from "$lib/server/orders/review";
 	import EmailSource from "./EmailSource.svelte";
 	import ReadingFacts from "./ReadingFacts.svelte";
 	import ReadingForm from "./ReadingForm.svelte";
 
 	interface Props {
-		email: Omit<EmailDetail, "gmailId" | "attachments"> & {
-			files: { id: string; filename: string; isPdf: boolean; missing: boolean }[];
-			gmailUrl: string | null;
-		};
+		email: EmailView;
 		isAdmin: boolean;
 		vendors: { id: string; name: string }[];
 		today: string;
@@ -23,11 +20,11 @@
 	}
 	let { email: given, isAdmin, vendors, today, form }: Props = $props();
 
-	// Kept as it was opened: what is saved is checked against what this page showed.
-	const email = untrack(() => given);
-	const opened = email.drafts.length ? email.drafts : [blankDraft()];
-	let drafts = $state<Draft[]>(opened);
-	const start = JSON.stringify(opened);
+	const draftsOf = (from: EmailView) => (from.drafts.length ? from.drafts : [blankDraft()]);
+	// Kept as it was when typing began: what is saved is checked against what this page showed.
+	let email = $state.raw(untrack(() => given));
+	let drafts = $state<Draft[]>(draftsOf(untrack(() => given)));
+	let start = $state.raw(JSON.stringify(draftsOf(untrack(() => given))));
 	let saved = false;
 	let editing = $state(false);
 	let saving = $state(false);
@@ -48,6 +45,19 @@
 					? "The order changed since you opened this page. Check it again."
 					: "")
 	);
+
+	// Until something is typed, a refresh of the page counts here too.
+	$effect.pre(() => {
+		const next = given;
+		untrack(() => {
+			if (saving || typed !== start || JSON.stringify(next) === JSON.stringify(email)) return;
+			email = next;
+			drafts = draftsOf(next);
+			start = JSON.stringify(draftsOf(next));
+			answer = null;
+			failure = "";
+		});
+	});
 
 	// Without a form in between, the newest differences simply replace the ones shown first.
 	const compared = $derived((!editing && answer?.conflicts) || email.conflicts);

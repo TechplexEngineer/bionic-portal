@@ -368,6 +368,44 @@ describe("syncOrders", () => {
 		bucket.put.mockImplementation(async (key, bytes) => void objects.set(key, bytes));
 	});
 
+	it.each(["application/pdf", "image/png"])(
+		"holds an email whose %s is too large",
+		async (type) => {
+			const size = 10 * 1024 * 1024 + 1;
+			const mail = (id: string, data: string) => ({
+				id,
+				payload: {
+					mimeType: "multipart/mixed",
+					headers: [{ name: "From", value: "orders@revrobotics.com" }],
+					parts: [
+						{ mimeType: "text/plain", body: { data: b64(data) } },
+						{ mimeType: type, filename: "big", body: { attachmentId: "big", size } }
+					]
+				}
+			});
+			mails = [mail("S-1", "S-1"), mail("S-2", " ")];
+			await syncOrders(deps);
+			const held = await emails();
+			expect(held.find((e) => e.gmailId === "S-1")).toMatchObject({
+				status: "Needs review",
+				reason:
+					"An attached file was too large for the app, so these details come without it. Check them against the file in Gmail.",
+				result: "An attached file was too large",
+				readings: [{ orderNumber: "S-1" }]
+			});
+			expect(held.find((e) => e.gmailId === "S-2")).toMatchObject({
+				status: "Couldn’t read",
+				reason:
+					"The attached file is too large for the app (over 10 MB). Find the email in Gmail and enter the order by hand."
+			});
+			expect(await orders()).toEqual([]);
+			expect(await attachments()).toMatchObject([{ filename: "big", size }, { filename: "big" }]);
+			expect(bucket.put).not.toHaveBeenCalled();
+			const id = held.find((e) => e.gmailId === "S-1")!.id;
+			expect((await loadEmail(db, id))!.reason).toContain("too large");
+		}
+	);
+
 	it("leaves nothing behind and tries again when the database refuses an email", async () => {
 		mails = [withPdf("S-1")];
 		const insert = db.insert.bind(db);

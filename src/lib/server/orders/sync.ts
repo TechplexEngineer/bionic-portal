@@ -17,13 +17,21 @@ import { GmailError, openGmail, type GmailClient, type GmailEnv } from "./gmail"
 import {
 	decodeBase64Url,
 	htmlToText,
+	MAX_ATTACHMENT_BYTES,
 	parseMessage,
 	type GmailMessage,
 	type ParsedMessage
 } from "./gmailMessage";
 import { isQuotaError, pdfToText, readEmail, type ReaderAi } from "./reader";
 import { bareAddress } from "./vendorMatch";
-import { BODY_ONLY, claimIsFree, namedVendor, senderVendor, vendorSender } from "./waiting";
+import {
+	BODY_ONLY,
+	claimIsFree,
+	namedVendor,
+	senderVendor,
+	vendorSender,
+	WITHOUT_FILE
+} from "./waiting";
 
 export type SyncEnv = GmailEnv & {
 	AI?: Pick<ReaderAi, "run" | "toMarkdown">;
@@ -219,8 +227,8 @@ async function storeMessage(
 	for (const [n, file] of parsed.attachments.entries()) {
 		// The same key on every try, so a retry or an overlapping run writes the same file again.
 		const r2Key = `orders/${gmailId}/${n}`;
-		// The row is kept even without its file, so a missing PDF is not mistaken for no PDF.
-		await copyAttachment(deps, gmail, gmailId, file, r2Key, lastTry);
+		// The row is kept even without its file, so a missing or too large file is not mistaken for none.
+		if (!file.tooLarge) await copyAttachment(deps, gmail, gmailId, file, r2Key, lastTry);
 		files.push({
 			emailId,
 			filename: file.filename,
@@ -371,6 +379,10 @@ const PDF_FAILED = couldNotRead(
 	"The app couldn’t open the attached PDF. Enter the order from the PDF.",
 	"The PDF couldn’t be opened"
 );
+const TOO_LARGE = couldNotRead(
+	"The attached file is too large for the app (over 10 MB). Find the email in Gmail and enter the order by hand.",
+	"An attached file was too large"
+);
 const NO_TEXT = couldNotRead(
 	"This email has no text the app can read. Enter the order by hand.",
 	"No text found"
@@ -380,26 +392,23 @@ const NO_TEXT = couldNotRead(
 const heldSince = (id: string, claimedAt: Date) =>
 	and(eq(orderEmails.id, id), eq(orderEmails.status, "New"), eq(orderEmails.claimedAt, claimedAt));
 
-/** The text of each PDF, saved after the first time, and why a PDF gave none. */
+/** The text of each PDF, saved after the first time, and why a file gave none. */
 async function readPdfs(deps: SyncDeps, ai: Ai, email: Email) {
 	const { db, env } = deps;
-	const pdfs = await db
+	const files = await db
 		.select()
 		.from(orderEmailAttachments)
-		.where(
-			and(
-				eq(orderEmailAttachments.emailId, email.id),
-				eq(orderEmailAttachments.contentType, "application/pdf")
-			)
-		);
+		.where(eq(orderEmailAttachments.emailId, email.id));
+	const fits = files.filter((f) => f.size <= MAX_ATTACHMENT_BYTES);
+	const pdfs = fits.filter((f) => f.contentType === "application/pdf");
 	const texts: { filename: string; text: string }[] = [];
-	let problem: Outcome | null = null;
+	let problem: Outcome | null = fits.length < files.length ? TOO_LARGE : null;
 	for (const pdf of pdfs) {
 		let text = pdf.text;
 		if (text === null) {
 			const file = await env.FORMS_BUCKET.get(pdf.r2Key);
 			if (!file) {
-				problem = PDF_MISSING;
+				problem ??= PDF_MISSING;
 				continue;
 			}
 			let converted: string | null;
@@ -412,7 +421,7 @@ async function readPdfs(deps: SyncDeps, ai: Ai, email: Email) {
 				if (isQuotaError(e)) throw new QuotaError();
 				if (email.attempts < MAX_TRIES) throw e;
 				logFailure("An order email's PDF could not be converted.", e);
-				problem = PDF_FAILED;
+				problem ??= PDF_FAILED;
 				continue;
 			}
 			text = (converted ?? "").slice(0, MAX_TEXT_CHARS);
@@ -482,20 +491,21 @@ async function readClaimed(
 	const settled = settleVendor(readings, sender, vendors);
 	readings = settled.readings;
 
-	const pdfLost = problem && problem !== SCAN ? problem : null;
+	const lost = problem && problem !== SCAN ? problem : null;
+	const note = lost === TOO_LARGE ? WITHOUT_FILE : BODY_ONLY;
 	const held = (doubt: Doubt): Outcome => ({
 		...doubt,
-		reason: pdfLost ? `${doubt.reason} ${BODY_ONLY}` : doubt.reason,
+		reason: lost ? `${doubt.reason} ${note}` : doubt.reason,
 		readings,
 		vendorId: vendor?.id
 	});
 	const doubt = settled.doubt ?? (await findDoubt(db, readings));
 	if (doubt) return held(doubt);
-	if (pdfLost) {
+	if (lost) {
 		return {
 			status: "Needs review",
-			reason: BODY_ONLY,
-			result: pdfLost.result,
+			reason: note,
+			result: lost.result,
 			readings,
 			vendorId: vendor?.id
 		};

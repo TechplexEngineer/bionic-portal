@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { orderParcels, orderVendors, orders } from "$lib/server/db/schema";
 import { createTestDb } from "$lib/server/orders/testDb";
 import { POST } from "./+server";
@@ -78,6 +78,16 @@ describe("POST /api/orders/easypost", () => {
 		expect((await call(db, payload(), { signature: null })).status).toBe(401);
 		const [p] = await db.select().from(orderParcels);
 		expect(p.easypostId).toBeNull();
+	});
+
+	it("refuses a body over 256 KB before checking its signature", async () => {
+		const db = await setup();
+		const sized = (bytes: number) => payload({ pad: "é".repeat(bytes / 2) });
+		const digest = vi.spyOn(crypto.subtle, "importKey");
+		expect((await call(db, sized(256 * 1024))).status).toBe(413);
+		expect(digest).not.toHaveBeenCalled();
+		digest.mockRestore();
+		expect((await call(db, sized(200 * 1024))).status).toBe(200);
 	});
 
 	it("answers 400 for signed text that is not JSON", async () => {

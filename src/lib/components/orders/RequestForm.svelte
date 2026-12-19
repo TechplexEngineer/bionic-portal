@@ -121,7 +121,7 @@
 						<button
 							type="button"
 							class={[
-								"list-group-item list-group-item-action text-body",
+								"list-group-item list-group-item-action",
 								on && "border-primary bg-primary-subtle"
 							]}
 							aria-pressed={on}

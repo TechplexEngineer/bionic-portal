@@ -24,12 +24,20 @@ export const load = (async ({ locals, params, platform }) => {
 	if (!found) error(404, "This email no longer exists.");
 	const { gmailId, attachments, reason, ...email } = found;
 	const bucket = platform?.env.FORMS_BUCKET;
+	// Not knowing is the same as not having it: the rest of the page must still work.
+	const hasFile = async (key: string) => {
+		try {
+			return !!(await bucket?.head(key));
+		} catch {
+			return false;
+		}
+	};
 	const files = await Promise.all(
 		attachments.map(async ({ id, filename, contentType, r2Key }) => ({
 			id,
 			filename,
 			isPdf: contentType === "application/pdf",
-			missing: !(await bucket?.head(r2Key))
+			missing: !(await hasFile(r2Key))
 		}))
 	);
 	return {

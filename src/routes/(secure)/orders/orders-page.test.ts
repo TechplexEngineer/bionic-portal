@@ -8,7 +8,14 @@ import Page from "./+page.svelte";
 
 const { goto } = vi.hoisted(() => ({ goto: vi.fn() }));
 vi.mock("$app/navigation", () => ({ goto, afterNavigate: () => {} }));
-vi.mock("$app/forms", () => ({ enhance: () => ({}) }));
+type Finish = (input: { result: object; update: () => Promise<void> }) => Promise<void>;
+const sent = vi.hoisted(() => ({ submit: null as null | (() => unknown) }));
+vi.mock("$app/forms", () => ({
+	enhance: (_: HTMLElement, submit: typeof sent.submit) => {
+		sent.submit = submit;
+		return {};
+	}
+}));
 
 beforeEach(() => {
 	Element.prototype.scrollIntoView = vi.fn();
@@ -156,6 +163,27 @@ describe("orders page", () => {
 		cleanup();
 		show();
 		expect(screen.queryByText("Show older orders")).toBeNull();
+	});
+
+	it.each([
+		["the order's button", "All", /DigiKey/],
+		["the filter when the order left the list", "Unknown", /^Unknown/]
+	])("after an arrival says so and moves the focus to %s", async (_, filter, focused) => {
+		const before = orders.map((o) => (o.id === "o4" ? { ...o, canMarkArrived: true } : o));
+		const { rerender } = show({ orders: before, open: "o4" });
+		await fireEvent.click(row(new RegExp(`^${filter}`)));
+		const finish = sent.submit!() as Finish;
+		const after = orders.map((o) =>
+			o.id === "o4" ? { ...o, shown: "Delivered", group: "Delivered" } : o
+		);
+		const update = () =>
+			rerender({
+				data: { isAdmin: true, today: FIXTURE_TODAY, open: null, orders: after, parts: [] }
+			} as never);
+		await finish({ result: { type: "success" }, update });
+		await vi.waitFor(() => expect(document.activeElement?.tagName).toBe("BUTTON"));
+		expect(document.activeElement).toHaveTextContent(focused);
+		expect(screen.getByRole("status")).toHaveTextContent("DigiKey order marked as arrived.");
 	});
 
 	it("shows a failed arrival on its order", () => {

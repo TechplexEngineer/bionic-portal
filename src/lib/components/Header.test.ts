@@ -36,8 +36,6 @@ describe("Header authenticated navigation", () => {
 	});
 
 	it("renders Orders for everyone who can use it, not for parents", () => {
-		expect(headerMarkup).toMatch(
-			/\{#if \["user", "mentor", "admin"\]\.includes\(user\.role\)\}[\s\S]*?href="\/orders">Orders<\/a/
-		);
+		expect(headerMarkup).toMatch(/\{#if canSeeOrders\(user\)\}[\s\S]*?href="\/orders">Orders<\/a/);
 	});
 });

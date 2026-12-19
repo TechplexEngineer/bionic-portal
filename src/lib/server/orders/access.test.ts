@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import * as table from "$lib/server/db/schema";
 import { addUser, createTestDb } from "./testDb";
-import { canSeeOrders, displayName, requireOrdersAdmin, requireOrdersUser } from "./access";
+import { canSeeOrders } from "$lib/orders/access";
+import { displayName, requireOrdersAdmin, requireOrdersUser } from "./access";
 
 const locals = (user: unknown) => ({ user }) as never;
 const statusOf = (fn: () => unknown) => {

@@ -28,8 +28,17 @@ import {
 } from "./apply";
 import { inChunks } from "./batch";
 import { needsOrder, settleVendor } from "./doubts";
+import { otherEmails } from "./parcels";
 import { findOrder, loadOrder, vendorOf, type OrderWithParts } from "./store";
-import { BODY_ONLY, CLAIM_MS, claimIsFree, senderVendor, TO_REVIEW, vendorSender } from "./waiting";
+import {
+	BODY_ONLY,
+	CLAIM_MS,
+	claimIsFree,
+	senderVendor,
+	TO_REVIEW,
+	vendorSender,
+	WITHOUT_FILE
+} from "./waiting";
 import { cleanNumber, hasNumber } from "./wording";
 
 export type { Conflict } from "./apply";
@@ -141,28 +150,42 @@ async function loadOwn(db: DbInstance, emailId: string): Promise<OrderWithParts[
 /** The orders these readings lead to; readings about the same order count as one. */
 async function findTargets(
 	db: DbInstance,
+	emailId: string,
 	readings: Reading[],
 	own: OrderWithParts[]
 ): Promise<Map<string, Target>> {
 	const targets = new Map<string, Target>();
+	const newNumbers: Reading[] = [];
+	const closest = (reading: Reading, fits: (order: OrderWithParts) => boolean) =>
+		own
+			.filter((o) => !targets.has(o.id) && fits(o))
+			.map((o) => ({ o, n: compareReading(o, reading).length }))
+			.sort((a, b) => a.n - b.n)[0]?.o ?? null;
 	for (const reading of readings) {
 		if (reading.type === "none") continue;
 		let order = await findOrder(db, reading);
 		// Without a number on both sides, only this email's own link leads to the order.
-		order ??=
-			own
-				.filter(
-					(o) => !targets.has(o.id) && !(hasNumber(reading.orderNumber) && hasNumber(o.orderNumber))
-				)
-				.map((o) => ({ o, n: compareReading(o, reading).length }))
-				.sort((a, b) => a.n - b.n)[0]?.o ?? null;
-		if (!order) continue;
+		order ??= closest(
+			reading,
+			(o) => !(hasNumber(reading.orderNumber) && hasNumber(o.orderNumber))
+		);
+		if (!order) {
+			newNumbers.push(reading);
+			continue;
+		}
 		const first = targets.get(order.id);
 		targets.set(order.id, {
 			order,
 			reading: first ? combineReadings(first.reading, reading) : reading,
 			parts: [...(first?.parts ?? []), reading]
 		});
+	}
+	// Correcting the number renames the email's order, unless other emails hold on to it.
+	for (const reading of newNumbers) {
+		const order = needsOrder(reading) ? null : closest(reading, () => true);
+		if (order && !(await otherEmails(db, order.id, emailId)).applied) {
+			targets.set(order.id, { order, reading, parts: [reading] });
+		}
 	}
 	return targets;
 }
@@ -186,8 +209,8 @@ async function compareOrders(
 	readings: Reading[]
 ): Promise<Comparison> {
 	const own = await loadOwn(db, email.id);
-	const before = await findTargets(db, email.readings, own);
-	const targets = await findTargets(db, readings, own);
+	const before = await findTargets(db, email.id, email.readings, own);
+	const targets = await findTargets(db, email.id, readings, own);
 	const conflicts: Conflict[] = [];
 	for (const { order, reading } of targets.values()) {
 		const shown = before.get(order.id);
@@ -310,7 +333,7 @@ export async function loadEmail(db: DbInstance, id: string) {
 		const notes = [
 			(doubt ?? (await findDoubt(db, email.readings)))?.reason,
 			// Nothing here can tell whether the file was checked.
-			email.reason.includes(BODY_ONLY) && BODY_ONLY
+			...[BODY_ONLY, WITHOUT_FILE].filter((note) => email.reason.includes(note))
 		];
 		reason = notes.filter(Boolean).join(" ") || "This email can be used now. Save it to finish.";
 	}
@@ -334,6 +357,12 @@ export async function loadEmail(db: DbInstance, id: string) {
 	};
 }
 export type EmailDetail = NonNullable<Awaited<ReturnType<typeof loadEmail>>>;
+/** The email as its page shows it. */
+export type EmailView = Omit<EmailDetail, "gmailId" | "attachments"> & {
+	files: { id: string; filename: string; isPdf: boolean; missing: boolean }[];
+	/** Only for admins, who can open the mailbox. */
+	gmailUrl: string | null;
+};
 
 /** For the "Instructions for …" links. */
 export const loadVendorNames = (db: DbInstance) =>
@@ -382,6 +411,7 @@ const refuse = (status: Refusal["status"], message: string): Refusal => ({
 	message
 });
 const STALE = refuse(409, "Someone else just changed this email. Reload to see it.");
+const BEING_SAVED = refuse(409, "This email is being saved right now. Try again in a moment.");
 const differs = (conflicts: Conflict[]): Refusal => ({
 	...refuse(409, "Check what would change on the order first."),
 	conflicts
@@ -410,7 +440,7 @@ async function whileHeld(
 		if (now.version === version && now.status === "New") {
 			return refuse(409, "The app is reading this email right now. Try again in a minute.");
 		}
-		return STALE;
+		return now.version === version ? BEING_SAVED : STALE;
 	}
 
 	const held = and(
@@ -503,7 +533,7 @@ export async function saveReview(
 		}
 		const own = await loadOwn(db, email.id);
 		for (const reading of readings.filter(needsOrder)) {
-			if (!(await findTargets(db, [reading], own)).size) {
+			if (!(await findTargets(db, email.id, [reading], own)).size) {
 				return refuse(400, "Enter the vendor and the order number this shipping update is for.");
 			}
 		}

@@ -58,9 +58,10 @@
 								]}
 								{href}
 								aria-current={isCurrent(href) ? "page" : undefined}
-								>{label}{#if label === "Emails" && data.isAdmin && data.toReview}{" "}<span
+								>{label}
+								{#if label === "Emails" && data.isAdmin && data.toReview}<span
 										class="badge text-bg-warning"
-										>{data.toReview}{" "}<span class="visually-hidden">to review</span></span
+										>{data.toReview} <span class="visually-hidden">to review</span></span
 									>{/if}</a
 							>
 						{/each}
