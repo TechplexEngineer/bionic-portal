@@ -50,7 +50,20 @@ const isShared = (domain: string) =>
 export const vendorNameKey = (name: string): string => vendorKey(name) || name.trim().toLowerCase();
 
 const CARRIERS = new Set(
-	["UPS", "FedEx", "USPS", "DHL", "OnTrac", "LaserShip", "Amazon Logistics"].map(vendorKey)
+	[
+		"UPS",
+		"United Parcel Service",
+		"FedEx",
+		"Federal Express",
+		"USPS",
+		"U.S. Postal Service",
+		"United States Postal Service",
+		"DHL",
+		"DHL Express",
+		"OnTrac",
+		"LaserShip",
+		"Amazon Logistics"
+	].map(vendorKey)
 );
 
 /** The vendor a reading names, or "" when it names none or only the carrier. */

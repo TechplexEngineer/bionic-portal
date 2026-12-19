@@ -3,6 +3,7 @@ import type { DbInstance } from "$lib/server/db";
 import {
 	orderEmailLinks,
 	orderEmails,
+	orderItems,
 	orderParcels,
 	orders,
 	partRequests
@@ -29,6 +30,7 @@ export async function otherEmails(db: DbInstance, orderId: string, emailId: stri
 	return {
 		count: rows.length,
 		applied: applied.length,
+		readings: applied.map((r) => r.readings.filter((x) => x.type !== "none")),
 		tracking: new Set(applied.flatMap((r) => r.readings.flatMap(parcelKeys)))
 	};
 }
@@ -40,14 +42,21 @@ export async function otherEmails(db: DbInstance, orderId: string, emailId: stri
 export const nextVersion = (loaded: number) =>
 	sql`case when ${orders.version} = ${loaded} then ${orders.version} + 1 else null end`;
 
-export const guard = (db: DbInstance, order: { id: string; version: number }): Statement =>
+/** What to change on an order when an email leaves it. */
+export type OrderChanges = Partial<typeof orders.$inferInsert>;
+
+export const guard = (
+	db: DbInstance,
+	order: { id: string; version: number },
+	changes: OrderChanges = {}
+): Statement =>
 	db
 		.update(orders)
-		.set({ version: nextVersion(order.version) })
+		.set({ ...changes, version: nextVersion(order.version) })
 		.where(eq(orders.id, order.id));
 
 /** Takes this email off an order, and deletes the order when no other email is linked to it. */
-const unlink = (db: DbInstance, emailId: string, orderId: string): Statement[] => [
+export const unlink = (db: DbInstance, emailId: string, orderId: string): Statement[] => [
 	db
 		.delete(orderEmailLinks)
 		.where(and(eq(orderEmailLinks.emailId, emailId), eq(orderEmailLinks.orderId, orderId))),
@@ -92,7 +101,53 @@ const deleteParcels = (db: DbInstance, parcels: Parcel[]): Statement[] =>
 const soleParcels = (order: OrderWithParts, mine: Set<string>, others: { tracking: Set<string> }) =>
 	order.parcels.filter((p) => mine.has(p.trackingKey) && !others.tracking.has(p.trackingKey));
 
-/** Takes this email, and the parcels only it named, off an order it was used for. */
+/** The readings of one email that are about this order; all of them when that can't be told. */
+const readingsAbout = (order: OrderWithParts, readings: Reading[]): Reading[] => {
+	const number = compactKey(order.orderNumber ?? "");
+	const about = readings.filter((r) => {
+		const given = compactKey(r.orderNumber);
+		if (given || !number) return given === number;
+		return parcelKeys(r).some((key) => order.parcels.some((p) => p.trackingKey === key));
+	});
+	return about.length ? about : readings;
+};
+
+/**
+ * What an order can still claim once an email left it, going by the emails that remain. The one
+ * case where a status may go down; an arrival marked by a person stays.
+ */
+function rebuild(
+	db: DbInstance,
+	order: OrderWithParts,
+	parcels: Parcel[],
+	remaining: Reading[][]
+): { changes: OrderChanges; statements: Statement[] } {
+	const readings = remaining.flatMap((r) => readingsAbout(order, r));
+	const changes: OrderChanges = {};
+	const statements: Statement[] = [];
+
+	let status = "Placed";
+	if (parcels.length) {
+		status = parcels.every((p) => p.status === "delivered") ? "Delivered" : "Shipped";
+	} else if (readings.some((r) => r.delivered)) status = "Delivered";
+	else if (readings.some((r) => r.type === "shipping")) status = "Shipped";
+	if (!order.arrivedBy && status !== order.status) changes.status = status;
+
+	if (!readings.some((r) => r.type === "order")) {
+		for (const field of ["shippingCents", "taxCents", "discountCents", "totalCents"] as const) {
+			if (order[field] !== null) changes[field] = null;
+		}
+		if (order.items.length) {
+			statements.push(db.delete(orderItems).where(eq(orderItems.orderId, order.id)));
+		}
+	}
+	if (statements.length || Object.keys(changes).length || parcels.length < order.parcels.length) {
+		changes.updatedAt = new Date();
+	}
+	return { changes, statements };
+}
+
+/** Takes this email, and what only it brought, off an order it was used for. */
 export async function planLeave(
 	db: DbInstance,
 	order: OrderWithParts,
@@ -100,7 +155,15 @@ export async function planLeave(
 	mine: Set<string>
 ): Promise<Statement[]> {
 	const others = await otherEmails(db, order.id, emailId);
-	return [...deleteParcels(db, soleParcels(order, mine, others)), ...unlink(db, emailId, order.id)];
+	const leaving = soleParcels(order, mine, others);
+	const kept = order.parcels.filter((p) => !leaving.includes(p));
+	const left = rebuild(db, order, kept, others.readings);
+	return [
+		guard(db, order, left.changes),
+		...left.statements,
+		...deleteParcels(db, leaving),
+		...unlink(db, emailId, order.id)
+	];
 }
 
 /**
@@ -119,7 +182,12 @@ export async function planMove(
 		named: Set<string>;
 		mine: Set<string>;
 	}
-): Promise<{ moving: Parcel[]; emptied: boolean; statements: Statement[] }> {
+): Promise<{
+	moving: Parcel[];
+	emptied: boolean;
+	changes: OrderChanges;
+	statements: Statement[];
+}> {
 	const { emailId, from, orderId, current, named, mine } = input;
 	const others = await otherEmails(db, from.id, emailId);
 	const emptied = others.count === 0;
@@ -130,10 +198,20 @@ export async function planMove(
 			!current.some((q) => q.trackingKey === p.trackingKey) &&
 			(!named.size || named.has(p.trackingKey) || !mine.has(p.trackingKey))
 	);
+	const left = emptied
+		? { changes: {}, statements: [] }
+		: rebuild(
+				db,
+				from,
+				from.parcels.filter((p) => !leaving.includes(p)),
+				others.readings
+			);
 	return {
 		moving,
 		emptied,
+		changes: left.changes,
 		statements: [
+			...left.statements,
 			...inChunks(moving.map((p) => p.id)).map((ids) =>
 				db.update(orderParcels).set({ orderId }).where(inArray(orderParcels.id, ids))
 			),

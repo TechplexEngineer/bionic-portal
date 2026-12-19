@@ -23,7 +23,8 @@ import {
 	planLeave,
 	planMove,
 	planParcels,
-	staleParcels
+	staleParcels,
+	unlink
 } from "./parcels";
 import {
 	findOrCreateVendor,
@@ -52,14 +53,21 @@ import {
 export { findDoubt, type Doubt };
 export type ApplyMode = "fill" | "replace";
 /** An order the admin has not seen, and what their save would change on it. */
-export type Conflict = { orderId: string; orderNumber: string | null; changes: Change[] };
+export type Conflict = {
+	orderId: string;
+	orderNumber: string | null;
+	version: number;
+	changes: Change[];
+};
+/** An order the admin agreed to change, as it was when they were asked. */
+export type Confirmed = Pick<Conflict, "orderId" | "version">;
 export type Applied = {
 	did: string[];
 	result: string;
 	orderIds: string[];
 	/** Set when a reading disagrees with its order as it is now; that reading was not used. */
 	doubt?: Doubt;
-	/** Set when an admin's save needs `confirmed: true`. */
+	/** Set when an admin's save needs these passed back as `confirmed`. */
 	conflicts?: Conflict[];
 };
 
@@ -151,16 +159,35 @@ async function planReadings(
 // ---------------------------------------------------------------------------
 
 /** Items worth saving: the form can send empty rows. */
-const itemRows = (reading: Reading) =>
+const filledItems = (reading: Reading) =>
 	reading.items
-		.map((i) => ({
-			name: i.name.trim() || i.sku.trim(),
-			sku: i.sku.trim(),
-			qty: i.qty ?? 1,
-			unitCents: i.unitCents
-		}))
+		.map((i) => ({ ...i, name: i.name.trim() || i.sku.trim(), sku: i.sku.trim() }))
 		.filter((i) => i.name);
-type ItemRow = ReturnType<typeof itemRows>[number];
+type ItemRow = { name: string; sku: string; qty: number; unitCents: number | null };
+const itemRows = (reading: Reading): ItemRow[] =>
+	filledItems(reading).map(({ name, sku, qty, unitCents }) => ({
+		name,
+		sku,
+		qty: qty ?? 1,
+		unitCents
+	}));
+
+/** The reading's items, with what they leave blank taken from the order's. */
+const itemsOver = (current: ItemRow[], reading: Reading): ItemRow[] => {
+	const given = filledItems(reading);
+	if (!given.length) return current;
+	const pairs = pairItems(current, given);
+	return itemRows(reading).map((row, j) => {
+		const stored = current[pairs.find((p) => p[1] === j)?.[0] ?? -1];
+		if (!stored) return row;
+		return {
+			name: row.name,
+			sku: row.sku || stored.sku,
+			qty: given[j].qty ?? stored.qty,
+			unitCents: row.unitCents ?? stored.unitCents
+		};
+	});
+};
 
 const insertItems = (db: DbInstance, orderId: string, rows: ItemRow[], start = 0): Statement[] =>
 	inChunks(
@@ -190,7 +217,7 @@ type Context = {
 	db: DbInstance;
 	email: Email;
 	mode: ApplyMode;
-	confirmed: boolean;
+	confirmed: Confirmed[];
 	readings: Reading[];
 	linked: Linked[];
 	/** The email's readings as last saved: what the admin started from. */
@@ -253,12 +280,14 @@ async function resolveTarget(ctx: Context, { reading, orderId, fromId }: Plan): 
 		order = other;
 	}
 	if (order && order === other) vendor = other.vendor.name;
+	// A correction can lead back to the order the email is already on.
+	if (from?.id === order?.id) from = null;
 
 	const unseen =
 		replace && order && !applied(order.id) && !ctx.seen.has(order.id)
 			? compareReading(order, {
 					...reading,
-					items: itemRows(reading).map((i) => ({ ...i, flag: "" }))
+					items: filledItems(reading)
 				})
 			: null;
 	return { order, from, vendor, number, unseen };
@@ -267,10 +296,12 @@ async function resolveTarget(ctx: Context, { reading, orderId, fromId }: Plan): 
 const asConflict = ({ order, unseen }: Target): Conflict => ({
 	orderId: order!.id,
 	orderNumber: order!.orderNumber,
+	version: order!.version,
 	changes: unseen!
 });
 const needsConfirming = (ctx: Context, target: Target) =>
-	!ctx.confirmed && (target.unseen?.length ?? 0) > 0;
+	(target.unseen?.length ?? 0) > 0 &&
+	!ctx.confirmed.some((c) => c.orderId === target.order?.id && c.version === target.order.version);
 
 // ---------------------------------------------------------------------------
 // Writing
@@ -345,8 +376,10 @@ async function writeOrder(ctx: Context, plan: Plan): Promise<Written> {
 	}
 
 	// Items. Shipping emails often list only part of an order, so theirs are never used.
-	const items = isOrder ? itemRows(reading) : [];
 	const current = order?.items ?? [];
+	let items = isOrder ? itemRows(reading) : [];
+	// The form never showed this order, so a blank in it says nothing about what is stored.
+	if (isOrder && target.unseen) items = itemsOver(current, reading);
 	if (isOrder && !current.length && items.length) {
 		statements.push(...insertItems(db, orderId, items));
 		if (order) deeds.added.push(plural(items.length, "item"));
@@ -449,7 +482,7 @@ async function writeOrder(ctx: Context, plan: Plan): Promise<Written> {
 
 	// Status only moves up, and to Delivered only when no known parcel is still on its way.
 	let level = reading.delivered || reading.type === "shipping" || named.size ? 1 : 0;
-	if (reading.delivered && parcels.allDelivered) level = DELIVERED;
+	if (parcels.allDelivered && (reading.delivered || parcels.rows.length)) level = DELIVERED;
 	if (from && move?.emptied) {
 		const arrivedBy = order?.arrivedBy ?? from.arrivedBy;
 		const was = STATUSES.indexOf(from.status as OrderStatus);
@@ -482,6 +515,13 @@ async function writeOrder(ctx: Context, plan: Plan): Promise<Written> {
 			result: `marked ${what} delivered`
 		});
 	}
+	if (from && order) {
+		const old = from.orderNumber ? ` from order ${from.orderNumber}` : "";
+		deeds.other.push({
+			did: `Moved this email${old || " here"}`,
+			result: `moved${old || " here"}`
+		});
+	}
 	if (!order) {
 		deeds.created = {
 			items: items.length,
@@ -509,7 +549,7 @@ async function writeOrder(ctx: Context, plan: Plan): Promise<Written> {
 
 	// These go first: when another request was faster they fail, and nothing else is written.
 	statements.unshift(
-		...(from ? [guard(db, from)] : []),
+		...(from ? [guard(db, from, move?.changes)] : []),
 		order
 			? db
 					.update(orders)
@@ -589,9 +629,8 @@ async function leaveOthers(ctx: Context, stay: Set<string>): Promise<void> {
 		await retrying(async () => {
 			const fresh = await loadOrder(db, order.id);
 			if (!fresh) return;
-			// An email that was only kept brought nothing.
-			const leave = await planLeave(db, fresh, email.id, applied ? mine : new Set());
-			await runBatch(db, [guard(db, fresh), ...leave]);
+			if (!applied) return runBatch(db, [guard(db, fresh), ...unlink(db, email.id, order.id)]);
+			await runBatch(db, await planLeave(db, fresh, email.id, mine));
 		});
 	}
 }
@@ -610,14 +649,14 @@ const conflictResult = (conflicts: Conflict[]) =>
  * what the admin corrected and which orders they were shown.
  *
  * Nothing is written when an admin's save would change an order they were not shown: `conflicts`
- * says what, and the same call with `confirmed: true` goes ahead.
+ * says what, and the same call with those as `confirmed` goes ahead, unless an order changed since.
  */
 export async function applyReadings(
 	db: DbInstance,
 	email: Email,
 	readings: Reading[],
 	mode: ApplyMode,
-	options: { confirmed?: boolean } = {}
+	options: { confirmed?: Confirmed[] } = {}
 ): Promise<Applied> {
 	const [row] = await db
 		.select({ readings: orderEmails.readings })
@@ -636,7 +675,7 @@ export async function applyReadings(
 		db,
 		email,
 		mode,
-		confirmed: options.confirmed ?? false,
+		confirmed: options.confirmed ?? [],
 		readings: readings.filter((r) => r.type !== "none"),
 		linked: await loadLinked(db, email.id),
 		stored,
@@ -646,14 +685,16 @@ export async function applyReadings(
 	const plans = await planReadings(db, ctx.readings, ctx.linked, mode);
 
 	const conflicts: Conflict[] = [];
-	if (mode === "replace" && !ctx.confirmed) {
+	let asking = false;
+	if (mode === "replace") {
 		for (const plan of plans) {
 			const target = await resolveTarget(ctx, plan);
-			if (needsConfirming(ctx, target)) conflicts.push(asConflict(target));
+			if (target.unseen?.length) conflicts.push(asConflict(target));
+			asking ||= needsConfirming(ctx, target);
 		}
-		if (conflicts.length) {
-			return { did: [], result: conflictResult(conflicts), orderIds: [], conflicts };
-		}
+		// All of them, so passing them back confirms the whole save.
+		if (asking) return { did: [], result: conflictResult(conflicts), orderIds: [], conflicts };
+		conflicts.length = 0;
 	}
 
 	const outcomes = new Map<string, Outcome>();
