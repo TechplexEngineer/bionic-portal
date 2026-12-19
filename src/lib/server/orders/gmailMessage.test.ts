@@ -261,3 +261,72 @@ describe("parseMessage extras", () => {
 		expect(inline.bodyAttachmentId).toEqual({ plain: null, html: null });
 	});
 });
+
+describe("htmlToText with a real HTML tokenizer", () => {
+	const timed = (html: string) => {
+		const start = performance.now();
+		htmlToText(html);
+		return performance.now() - start;
+	};
+
+	it.each(["<", "<!--", "<head ", "<style>", "&", "<table>", "<td>", "</td>", "<tr>", "<p>"])(
+		"stays linear at the cap for %s",
+		(unit) => {
+			expect(timed(unit.repeat(Math.ceil(1_000_000 / unit.length)))).toBeLessThan(1000);
+		}
+	);
+
+	it("stays linear for many <table> followed by many </td>", () => {
+		const half = 250_000;
+		const html = "<table>".repeat(Math.ceil(half / 7)) + "</td>".repeat(Math.ceil(half / 5));
+		expect(timed(html)).toBeLessThan(1000);
+		const mixed = "<table><tr><td>".repeat(30_000) + "</td></tr></table>".repeat(30_000);
+		expect(timed(mixed)).toBeLessThan(1000);
+	});
+
+	it("handles a missing </head>, keeps <header>, and drops head content", () => {
+		expect(htmlToText("<html><head><title>t</title><body><p>Order 1</p></body></html>")).toBe(
+			"Order 1"
+		);
+		expect(
+			htmlToText(
+				"<html><head><title>T</title><style>p{}</style><script>x()</script><meta charset=utf-8></head><body><header>Shop</header><p>Hi</p></body></html>"
+			)
+		).toBe("Shop\nHi");
+	});
+
+	it("keeps block lines for a one-cell layout row and one line for multi-cell rows", () => {
+		expect(
+			htmlToText(
+				"<table><tr><td><h1>Title</h1><p>One</p><div>Two</div><ul><li>A</li><li>B</li></ul></td></tr></table>"
+			)
+		).toBe("Title\nOne\nTwo\nA\nB");
+		expect(
+			htmlToText(
+				"<table><tr><td><p>a</p></td><td><div>b</div></td><td><p>c</p><p>d</p></td></tr></table>"
+			)
+		).toBe("a | b | c d");
+		expect(
+			htmlToText(
+				"<table><tr><td>Hi<table><tr><td>A</td><td>1</td></tr><tr><td>B</td><td>2</td></tr></table></td></tr></table>"
+			)
+		).toBe("Hi\nA | 1\nB | 2");
+	});
+
+	it("leaves no text for doctype, xml, and conditional markers, and honors Outlook comments", () => {
+		const html =
+			'<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0//EN"><?xml version="1.0"?><![if !mso]><p>Keep1</p><![endif]>' +
+			"<!--[if mso]><p>Drop</p><![endif]--><!--[if !mso]><!--><p>Keep2</p><!--<![endif]-->";
+		expect(htmlToText(html)).toBe("Keep1\nKeep2");
+	});
+
+	it("handles omitted end tags", () => {
+		expect(htmlToText("<table><tr><td>Qty<td>10<td>2</table>")).toBe("Qty | 10 | 2");
+		expect(htmlToText("<table><tr><td>a<td>b<tr><td>c<td>d</table>")).toBe("a | b\nc | d");
+	});
+
+	it("copes with > inside attributes and bare < in text", () => {
+		expect(htmlToText('<a title="5 > 3" href="u">$5</a>')).toBe("$5");
+		expect(htmlToText("price < $5 and x <3 units")).toBe("price < $5 and x <3 units");
+	});
+});
