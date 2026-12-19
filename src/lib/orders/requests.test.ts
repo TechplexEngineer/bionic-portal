@@ -1,0 +1,167 @@
+import { describe, expect, it } from "vitest";
+import { FIXTURE_ORDERS } from "./fixture";
+import { type OrderInput, type RequestInput, lineKey, matchRequests } from "./requests";
+
+const req = (o: Partial<RequestInput> & { id: string }): RequestInput => ({
+	item: "x",
+	qty: 1,
+	vendor: "",
+	part: "",
+	url: "",
+	requestedOn: "2026-12-01",
+	markedBy: null,
+	confirmedLine: null,
+	rejectedLines: [],
+	...o
+});
+const wcp = { vendor: "West Coast Products" };
+const line60 = lineKey("o2", { sku: "WCP-S060", name: "" });
+
+const order = (id: string, date: string, qty: number): OrderInput => ({
+	id,
+	vendor: "West Coast Products",
+	orderNumber: id,
+	date,
+	lines: [{ key: "wcps060", name: "60T gear", sku: "WCP-S060", qty }]
+});
+
+describe("lineKey", () => {
+	it("uses the sku, or the name without one", () => {
+		expect(lineKey("o2", { sku: "WCP-S060", name: "gear" })).toBe("o2:wcps060");
+		expect(lineKey("o2", { sku: "", name: "Blue Gear!" })).toBe("o2:bluegear");
+	});
+});
+
+describe("matchRequests", () => {
+	it("matches an exact part and vendor on a later order", () => {
+		const m = matchRequests(
+			[req({ id: "a", part: "wcp s060", ...wcp, requestedOn: "2026-12-12" })],
+			FIXTURE_ORDERS
+		);
+		expect(m.get("a")).toEqual({ got: 1, want: 1, orders: [{ id: "o2", lineKey: line60 }] });
+	});
+	it("ignores an order dated before the request", () => {
+		const m = matchRequests(
+			[req({ id: "a", part: "WCP-S060", ...wcp, requestedOn: "2026-12-15" })],
+			FIXTURE_ORDERS
+		);
+		expect(m.has("a")).toBe(false);
+	});
+	it("ignores an order with no date", () => {
+		const o = { ...order("x", "2026-12-14", 1), date: null };
+		expect(matchRequests([req({ id: "a", part: "WCP-S060", ...wcp })], [o]).has("a")).toBe(false);
+	});
+	it("serves the oldest request first and passes leftovers on", () => {
+		const reqs = [
+			req({ id: "new", part: "WCP-S060", ...wcp, qty: 2, requestedOn: "2026-12-05" }),
+			req({ id: "old", part: "WCP-S060", ...wcp, qty: 2, requestedOn: "2026-12-02" })
+		];
+		const m = matchRequests(reqs, [order("o1", "2026-12-10", 3)]);
+		expect(m.get("old")?.got).toBe(2);
+		expect(m.get("new")?.got).toBe(1);
+		expect(m.get("new")?.want).toBe(2);
+	});
+	it("gives got 1 of 2 when one was bought, then fills from the next order", () => {
+		const r = [req({ id: "a", part: "WCP-S060", ...wcp, qty: 2 })];
+		expect(matchRequests(r, [order("o1", "2026-12-10", 1)]).get("a")).toMatchObject({
+			got: 1,
+			want: 2
+		});
+		const m = matchRequests(r, [order("o1", "2026-12-10", 1), order("o2", "2026-12-12", 5)]);
+		expect(m.get("a")).toMatchObject({ got: 2, want: 2 });
+		expect(m.get("a")?.orders.map((o) => o.id)).toEqual(["o1", "o2"]);
+	});
+	it("does not match a part from the wrong vendor", () => {
+		const r = req({ id: "a", part: "WCP-S060", vendor: "AndyMark" });
+		expect(matchRequests([r], FIXTURE_ORDERS).has("a")).toBe(false);
+	});
+	it("matches vendors ignoring company endings", () => {
+		const r = req({ id: "a", part: "WCP-S060", vendor: "West Coast Products, Inc." });
+		expect(matchRequests([r], FIXTURE_ORDERS).get("a")?.got).toBe(1);
+	});
+	it("suggests a wording-only match but never counts it", () => {
+		const r = req({
+			id: "a",
+			item: "neo motors",
+			qty: 2,
+			vendor: "REV Robotics",
+			requestedOn: "2026-12-10"
+		});
+		const a = matchRequests([r], FIXTURE_ORDERS).get("a")!;
+		expect(a.got).toBe(0);
+		expect(a.want).toBe(2);
+		expect(a.maybe).toEqual({
+			lineKey: lineKey("o3", { sku: "REV-S652", name: "" }),
+			name: "NEO Vortex brushless motor",
+			sku: "REV-S652",
+			orderId: "o3",
+			qty: 2
+		});
+	});
+	it("gives no suggestion to a request with a part number or link", () => {
+		const base = { item: "neo motors", requestedOn: "2026-12-10" };
+		expect(matchRequests([req({ id: "a", ...base, part: "NOPE" })], FIXTURE_ORDERS).has("a")).toBe(
+			false
+		);
+		expect(
+			matchRequests([req({ id: "b", ...base, url: "https://x.org/a" })], FIXTURE_ORDERS).has("b")
+		).toBe(false);
+	});
+	it("never counts a rejected line, on any kind of match, but counts a later order's line", () => {
+		const exact = req({
+			id: "a",
+			part: "WCP-S060",
+			...wcp,
+			rejectedLines: [lineKey("o1", { sku: "WCP-S060", name: "" })]
+		});
+		const orders = [order("o1", "2026-12-10", 2), order("o2", "2026-12-12", 2)];
+		expect(matchRequests([exact], orders).get("a")?.orders).toEqual([
+			{ id: "o2", lineKey: lineKey("o2", { sku: "WCP-S060", name: "" }) }
+		]);
+		const guess = req({
+			id: "g",
+			item: "neo motors",
+			rejectedLines: [lineKey("o3", { sku: "REV-S652", name: "" })]
+		});
+		expect(matchRequests([{ ...guess, requestedOn: "2026-12-10" }], FIXTURE_ORDERS).has("g")).toBe(
+			false
+		);
+		const confirmed = req({
+			id: "c",
+			item: "zzzzzz",
+			confirmedLine: line60,
+			rejectedLines: [line60],
+			requestedOn: "2026-12-10"
+		});
+		expect(matchRequests([confirmed], FIXTURE_ORDERS).has("c")).toBe(false);
+	});
+	it("counts a confirmed line", () => {
+		const r = req({
+			id: "a",
+			item: "spur gears",
+			qty: 3,
+			confirmedLine: line60,
+			requestedOn: "2026-12-10"
+		});
+		expect(matchRequests([r], FIXTURE_ORDERS).get("a")).toEqual({
+			got: 2,
+			want: 3,
+			orders: [{ id: "o2", lineKey: line60 }]
+		});
+	});
+	it("lets requests marked ordered consume nothing", () => {
+		const reqs = [
+			req({
+				id: "marked",
+				part: "WCP-S060",
+				...wcp,
+				markedBy: "Jordan",
+				requestedOn: "2026-12-02"
+			}),
+			req({ id: "open", part: "WCP-S060", ...wcp, requestedOn: "2026-12-03" })
+		];
+		const m = matchRequests(reqs, [order("o1", "2026-12-10", 1)]);
+		expect(m.has("marked")).toBe(false);
+		expect(m.get("open")?.got).toBe(1);
+	});
+});
