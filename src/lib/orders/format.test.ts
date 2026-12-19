@@ -8,12 +8,19 @@ import {
 	localDate,
 	parseMoney,
 	shortDate,
+	startOfDay,
 	today,
 	trackingUrl,
 	weekdayDate
 } from "./format";
 
 describe("format", () => {
+	it("knows when a New York day starts, in winter, in summer and when clocks change", () => {
+		expect(startOfDay("2026-12-18").toISOString()).toBe("2026-12-18T05:00:00.000Z");
+		expect(startOfDay("2026-07-01").toISOString()).toBe("2026-07-01T04:00:00.000Z");
+		expect(startOfDay("2026-03-08").toISOString()).toBe("2026-03-08T05:00:00.000Z");
+		expect(startOfDay("2026-11-01").toISOString()).toBe("2026-11-01T04:00:00.000Z");
+	});
 	it("formats cents", () => {
 		expect(formatCents(123450)).toBe("$1,234.50");
 		expect(formatCents(0)).toBe("$0.00");

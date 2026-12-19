@@ -32,6 +32,37 @@ describe("lineKey", () => {
 	});
 });
 
+describe("a part number that arrives later", () => {
+	const line = (name: string, sku: string) => ({ key: "", name, sku, qty: 1 });
+	const gears = (...lines: OrderInput["lines"]): OrderInput => ({
+		...order("o1", "2026-12-10", 1),
+		lines
+	});
+	const got = (q: Partial<RequestInput>, ...lines: OrderInput["lines"]) =>
+		matchRequests([req({ id: "a", item: "blue gear", ...q })], [gears(...lines)]).get("a");
+
+	it("keeps what a person decided about the line", () => {
+		const now = line("Blue gear", "B-1");
+		expect(got({ confirmedLine: "o1:bluegear" }, now)).toMatchObject({
+			got: 1,
+			orders: [{ lineKey: "o1:b1" }]
+		});
+		expect(got({ rejectedLines: ["o1:bluegear"] }, now)).toBeUndefined();
+		expect(
+			got({ rejectedLines: ["o1:bluegear"], part: "B-1", vendor: wcp.vendor }, now)
+		).toBeUndefined();
+		expect(got({}, now)?.maybe).toBeDefined();
+	});
+	it("doesn't spread it to a line of the same name when the exact line is still there", () => {
+		const both = [line("Blue gear", "B-1"), line("Blue gear", "")];
+		expect(got({ qty: 2, confirmedLine: "o1:bluegear" }, ...both)).toMatchObject({
+			got: 1,
+			orders: [{ lineKey: "o1:bluegear" }]
+		});
+		expect(got({ rejectedLines: ["o1:b1"] }, ...both)?.maybe?.lineKey).toBe("o1:bluegear");
+	});
+});
+
 describe("matchRequests", () => {
 	it("matches an exact part and vendor on a later order", () => {
 		const m = matchRequests(

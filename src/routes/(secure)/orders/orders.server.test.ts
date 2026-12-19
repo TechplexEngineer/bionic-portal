@@ -28,9 +28,14 @@ beforeEach(async () => {
 	db = createTestDb();
 	await db.insert(table.orderVendors).values({ id: "v", name: "V", nameKey: "v", createdAt: NOW });
 	for (const status of ["Placed", "Delivered"]) {
-		await db
-			.insert(table.orders)
-			.values({ id: status, vendorId: "v", status, createdAt: NOW, updatedAt: new Date(0) });
+		await db.insert(table.orders).values({
+			id: status,
+			vendorId: "v",
+			orderDate: NOW.toISOString().slice(0, 10),
+			status,
+			createdAt: NOW,
+			updatedAt: new Date(0)
+		});
 	}
 });
 

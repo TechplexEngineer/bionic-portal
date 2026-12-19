@@ -8,9 +8,11 @@ import {
 	orders,
 	partRequests
 } from "$lib/server/db/schema";
+import { combineReadings, MONEY_FIELDS } from "$lib/orders/compare";
 import { compactKey } from "$lib/orders/text";
 import type { Reading } from "$lib/orders/types";
 import { inChunks } from "./batch";
+import { filledItems, insertItems, itemRows, itemsUnder, sameItems } from "./items";
 import type { OrderWithParts } from "./store";
 
 type Statement = PromiseLike<unknown>;
@@ -19,14 +21,25 @@ type Parcel = OrderWithParts["parcels"][number];
 export const parcelKeys = (reading: Reading) =>
 	reading.parcels.map((p) => compactKey(p.trackingNumber)).filter(Boolean);
 
-/** Other emails on this order, and the tracking numbers they brought. */
+/**
+ * Other emails on this order, and the tracking numbers they brought. `readings` has one list for
+ * each applied email, the most trusted first: those a person corrected, then the latest.
+ */
 export async function otherEmails(db: DbInstance, orderId: string, emailId: string) {
 	const rows = await db
-		.select({ readings: orderEmails.readings, applied: orderEmailLinks.applied })
+		.select({
+			readings: orderEmails.readings,
+			applied: orderEmailLinks.applied,
+			status: orderEmails.status,
+			receivedAt: orderEmails.receivedAt
+		})
 		.from(orderEmailLinks)
 		.innerJoin(orderEmails, eq(orderEmailLinks.emailId, orderEmails.id))
 		.where(and(eq(orderEmailLinks.orderId, orderId), ne(orderEmailLinks.emailId, emailId)));
-	const applied = rows.filter((r) => r.applied);
+	const corrected = (r: { status: string }) => Number(r.status === "Corrected");
+	const applied = rows
+		.filter((r) => r.applied)
+		.sort((a, b) => corrected(b) - corrected(a) || b.receivedAt.getTime() - a.receivedAt.getTime());
 	return {
 		count: rows.length,
 		applied: applied.length,
@@ -120,9 +133,12 @@ function rebuild(
 	db: DbInstance,
 	order: OrderWithParts,
 	parcels: Parcel[],
-	remaining: Reading[][]
+	remaining: Reading[][],
+	/** What the email that leaves said until now. */
+	leaving: Reading[]
 ): { changes: OrderChanges; statements: Statement[] } {
-	const readings = remaining.flatMap((r) => readingsAbout(order, r));
+	const about = remaining.map((r) => readingsAbout(order, r));
+	const readings = about.flat();
 	const changes: OrderChanges = {};
 	const statements: Statement[] = [];
 
@@ -133,12 +149,28 @@ function rebuild(
 	else if (readings.some((r) => r.type === "shipping")) status = "Shipped";
 	if (!order.arrivedBy && status !== order.status) changes.status = status;
 
-	if (!readings.some((r) => r.type === "order")) {
-		for (const field of ["shippingCents", "taxCents", "discountCents", "totalCents"] as const) {
-			if (order[field] !== null) changes[field] = null;
+	const receipts = about.flatMap((email) => {
+		const parts = email.filter((r) => r.type === "order");
+		return parts.length ? [parts.reduce(combineReadings)] : [];
+	});
+	const wasReceipt = readingsAbout(order, leaving).some((r) => r.type === "order");
+	if (!receipts.length || wasReceipt) {
+		const orders = readings.filter((r) => r.type === "order");
+		for (const [field] of MONEY_FIELDS) {
+			const value = orders.find((r) => r[field] !== null)?.[field] ?? null;
+			if (value !== order[field]) changes[field] = value;
 		}
-		if (order.items.length) {
-			statements.push(db.delete(orderItems).where(eq(orderItems.orderId, order.id)));
+		if (receipts.length) {
+			const date = [...orders, ...readings].find((r) => r.orderDate)?.orderDate ?? null;
+			if (date !== order.orderDate) changes.orderDate = date;
+		}
+		const [first, ...others] = receipts.filter((r) => filledItems(r).length);
+		const items = first ? others.reduce((rows, r) => itemsUnder(rows, r), itemRows(first)) : [];
+		if (!sameItems(order.items, items)) {
+			statements.push(
+				db.delete(orderItems).where(eq(orderItems.orderId, order.id)),
+				...insertItems(db, order.id, items)
+			);
 		}
 	}
 	if (statements.length || Object.keys(changes).length || parcels.length < order.parcels.length) {
@@ -152,12 +184,13 @@ export async function planLeave(
 	db: DbInstance,
 	order: OrderWithParts,
 	emailId: string,
-	mine: Set<string>
+	stored: Reading[]
 ): Promise<Statement[]> {
+	const mine = new Set(stored.flatMap(parcelKeys));
 	const others = await otherEmails(db, order.id, emailId);
 	const leaving = soleParcels(order, mine, others);
 	const kept = order.parcels.filter((p) => !leaving.includes(p));
-	const left = rebuild(db, order, kept, others.readings);
+	const left = rebuild(db, order, kept, others.readings, stored);
 	return [
 		guard(db, order, left.changes),
 		...left.statements,
@@ -181,6 +214,8 @@ export async function planMove(
 		/** Tracking numbers this email names now, and all it ever named. */
 		named: Set<string>;
 		mine: Set<string>;
+		/** What this email said until now. */
+		stored: Reading[];
 	}
 ): Promise<{
 	moving: Parcel[];
@@ -188,7 +223,7 @@ export async function planMove(
 	changes: OrderChanges;
 	statements: Statement[];
 }> {
-	const { emailId, from, orderId, current, named, mine } = input;
+	const { emailId, from, orderId, current, named, mine, stored } = input;
 	const others = await otherEmails(db, from.id, emailId);
 	const emptied = others.count === 0;
 	const leaving = emptied ? from.parcels : soleParcels(from, mine, others);
@@ -204,7 +239,8 @@ export async function planMove(
 				db,
 				from,
 				from.parcels.filter((p) => !leaving.includes(p)),
-				others.readings
+				others.readings,
+				stored
 			);
 	return {
 		moving,

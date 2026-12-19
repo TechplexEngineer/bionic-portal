@@ -15,6 +15,13 @@ export const localDate = (d: Date): string => {
 	return `${p.year}-${p.month}-${p.day}`;
 };
 
+/** The first moment of a New York day. Clocks there change at 2 am, so midnight always exists. */
+export const startOfDay = (date: string): Date => {
+	const [y, m, d] = date.split("-").map(Number);
+	const summer = new Date(Date.UTC(y, m - 1, d, 4));
+	return localDate(summer) === date ? summer : new Date(Date.UTC(y, m - 1, d, 5));
+};
+
 export const today = (now: Date = new Date()): string => localDate(now);
 
 const utc = (date: string): number => {

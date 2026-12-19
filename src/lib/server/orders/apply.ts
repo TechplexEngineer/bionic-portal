@@ -13,8 +13,9 @@ import { formatCents } from "$lib/orders/format";
 import { compactKey, orderKey } from "$lib/orders/text";
 import { checkTotal } from "$lib/orders/totals";
 import type { OrderStatus, Reading } from "$lib/orders/types";
-import { inChunks, runBatch } from "./batch";
+import { runBatch } from "./batch";
 import { disagreement, findDoubt, needsOrder, NO_ORDER, type Doubt } from "./doubts";
+import { filledItems, insertItems, itemRows, itemsOver, sameItems } from "./items";
 import {
 	guard,
 	nextVersion,
@@ -153,57 +154,6 @@ async function planReadings(
 	}
 	return plans;
 }
-
-// ---------------------------------------------------------------------------
-// Items
-// ---------------------------------------------------------------------------
-
-/** Items worth saving: the form can send empty rows. */
-const filledItems = (reading: Reading) =>
-	reading.items
-		.map((i) => ({ ...i, name: i.name.trim() || i.sku.trim(), sku: i.sku.trim() }))
-		.filter((i) => i.name);
-type ItemRow = { name: string; sku: string; qty: number; unitCents: number | null };
-const itemRows = (reading: Reading): ItemRow[] =>
-	filledItems(reading).map(({ name, sku, qty, unitCents }) => ({
-		name,
-		sku,
-		qty: qty ?? 1,
-		unitCents
-	}));
-
-/** The reading's items, with what they leave blank taken from the order's. */
-const itemsOver = (current: ItemRow[], reading: Reading): ItemRow[] => {
-	const given = filledItems(reading);
-	if (!given.length) return current;
-	const pairs = pairItems(current, given);
-	return itemRows(reading).map((row, j) => {
-		const stored = current[pairs.find((p) => p[1] === j)?.[0] ?? -1];
-		if (!stored) return row;
-		return {
-			name: row.name,
-			sku: row.sku || stored.sku,
-			qty: given[j].qty ?? stored.qty,
-			unitCents: row.unitCents ?? stored.unitCents
-		};
-	});
-};
-
-const insertItems = (db: DbInstance, orderId: string, rows: ItemRow[], start = 0): Statement[] =>
-	inChunks(
-		rows.map((row, n) => ({ ...row, orderId, position: start + n })),
-		12
-	).map((chunk) => db.insert(orderItems).values(chunk));
-
-const sameItems = (a: ItemRow[], b: ItemRow[]) =>
-	a.length === b.length &&
-	a.every(
-		(x, n) =>
-			x.name === b[n].name &&
-			x.sku === b[n].sku &&
-			x.qty === b[n].qty &&
-			x.unitCents === b[n].unitCents
-	);
 
 /** Keeps a value that arrived since the order was loaded. */
 const ifBlank = (column: AnyColumn, value: string | number | null) =>
@@ -464,7 +414,8 @@ async function writeOrder(ctx: Context, plan: Plan): Promise<Written> {
 				orderId,
 				current: kept,
 				named,
-				mine: new Set([...before, ...named])
+				mine: new Set([...before, ...named]),
+				stored: ctx.stored
 			})
 		: null;
 	if (move) {
@@ -492,8 +443,15 @@ async function writeOrder(ctx: Context, plan: Plan): Promise<Written> {
 		);
 		if (from.arrivedBy && !order?.arrivedBy) set.arrivedBy = from.arrivedBy;
 	}
+	// A parcel nobody knew of can't have arrived yet, whatever the others did.
+	const reopened =
+		order?.status === "Delivered" &&
+		!order.arrivedBy &&
+		!set.arrivedBy &&
+		gained.some((p) => p.status !== "delivered");
+	if (reopened) set.status = "Shipped";
 	const status = STATUSES[level];
-	const raised = level > STATUSES.indexOf((order?.status ?? "Placed") as OrderStatus);
+	const raised = !reopened && level > STATUSES.indexOf((order?.status ?? "Placed") as OrderStatus);
 	if (raised && order) {
 		statements.push(
 			db
@@ -623,14 +581,13 @@ const writeReading = (ctx: Context, plans: Plan[], index: number): Promise<Writt
 /** Takes the email off orders its readings no longer lead to. */
 async function leaveOthers(ctx: Context, stay: Set<string>): Promise<void> {
 	const { db, email } = ctx;
-	const mine = new Set(ctx.stored.flatMap(parcelKeys));
 	for (const { order, applied } of await loadLinked(db, email.id)) {
 		if (stay.has(order.id)) continue;
 		await retrying(async () => {
 			const fresh = await loadOrder(db, order.id);
 			if (!fresh) return;
 			if (!applied) return runBatch(db, [guard(db, fresh), ...unlink(db, email.id, order.id)]);
-			await runBatch(db, await planLeave(db, fresh, email.id, mine));
+			await runBatch(db, await planLeave(db, fresh, email.id, ctx.stored));
 		});
 	}
 }

@@ -4,6 +4,7 @@ import type { DbInstance } from "$lib/server/db";
 import * as table from "$lib/server/db/schema";
 import { applyReadings } from "./apply";
 import { saveConnection } from "./gmail";
+import { loadEmail } from "./review";
 import { lastChecked, processEmail, syncOrders, type SyncDeps } from "./sync";
 import { createTestDb } from "./testDb";
 
@@ -686,6 +687,43 @@ describe("processEmail", () => {
 		expect(asks).toHaveLength(1);
 		expect(asks[0].system).toContain("REV-NOTE");
 		expect((await reload(id)).vendorId).toBe(vendor.id);
+	});
+
+	it("uses the known vendor's name for its own sender, so one order stays one", async () => {
+		const vendor = await addVendor("REV Robotics", "revrobotics.com", "");
+		await processEmail(deps, (await addEmail()).id);
+		for (const name of ["REV", "", "UPS"]) {
+			reply = () => [answer("S-1", { vendor: name })];
+			const { id } = await addEmail();
+			expect(await processEmail(deps, id)).toBe("Read");
+			expect((await reload(id)).readings[0].vendor).toBe("REV Robotics");
+		}
+		reply = () => [answer("S-1", { vendor: "REV" })];
+		const { id } = await addEmail({
+			fromAddress: "coach@team.org",
+			bodyText: forward("orders@revrobotics.com")
+		});
+		expect(await processEmail(deps, id)).toBe("Read");
+		expect(await orders()).toMatchObject([{ vendorId: vendor.id, orderNumber: "S-1" }]);
+		expect(await db.select().from(table.orderVendors)).toHaveLength(1);
+	});
+
+	it("holds an email that names another known vendor than its sender", async () => {
+		const rev = await addVendor("REV Robotics", "revrobotics.com", "");
+		await addVendor("AndyMark", "andymark.com", "AM-NOTE");
+		reply = () => [answer("S-1", { vendor: "AndyMark, Inc." })];
+		const { id } = await addEmail();
+		expect(await processEmail(deps, id)).toBe("Needs review");
+		expect(await reload(id)).toMatchObject({
+			reason:
+				"This email comes from REV Robotics, but it names AndyMark as the vendor. Check the vendor, then save.",
+			result: "Vendor not clear",
+			vendorId: rev.id,
+			readings: [{ vendor: "AndyMark, Inc." }]
+		});
+		expect(asks).toHaveLength(1);
+		expect(await orders()).toEqual([]);
+		expect((await loadEmail(db, id))!.reason).toContain("it names AndyMark as the vendor");
 	});
 
 	const forward = (from: string) =>

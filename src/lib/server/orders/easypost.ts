@@ -1,9 +1,10 @@
-import { and, asc, eq, gte, lt, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, lt, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { DbInstance } from "$lib/server/db";
 import { orderParcels, orders } from "$lib/server/db/schema";
 import { localDate } from "$lib/orders/format";
 import { compactKey } from "$lib/orders/text";
+import { onOrAfter } from "./orderDay";
 
 const API = "https://api.easypost.com/v2/trackers";
 const TIMEOUT_MS = 10_000;
@@ -147,7 +148,12 @@ export async function saveTracker(db: DbInstance, tracker: Tracker): Promise<num
 	const delivered = isDelivered ? (deliveredDay(tracker) ?? localDate(updatedAt)) : null;
 
 	const parcels = await db
-		.select({ id: orderParcels.id, orderId: orderParcels.orderId, carrier: orderParcels.carrier })
+		.select({
+			id: orderParcels.id,
+			orderId: orderParcels.orderId,
+			carrier: orderParcels.carrier,
+			carrierUpdatedAt: orderParcels.carrierUpdatedAt
+		})
 		.from(orderParcels)
 		.where(
 			or(
@@ -156,7 +162,8 @@ export async function saveTracker(db: DbInstance, tracker: Tracker): Promise<num
 			)
 		);
 
-	const changedOrders = new Set<string>();
+	/** Whether the first news of one of the order's parcels says that it is still on its way. */
+	const changedOrders = new Map<string, boolean>();
 	let changed = 0;
 	for (const parcel of parcels) {
 		const rows = await db
@@ -183,16 +190,20 @@ export async function saveTracker(db: DbInstance, tracker: Tracker): Promise<num
 			.returning({ id: orderParcels.id });
 		if (rows.length > 0) {
 			changed++;
-			changedOrders.add(parcel.orderId);
+			const isNew = parcel.carrierUpdatedAt === null && !isDelivered;
+			changedOrders.set(parcel.orderId, isNew || (changedOrders.get(parcel.orderId) ?? false));
 		}
 	}
 
-	for (const orderId of changedOrders) await recomputeOrder(db, orderId);
+	for (const [orderId, isNew] of changedOrders) await recomputeOrder(db, orderId, isNew);
 	return changed;
 }
 
-/** Delivered when every parcel is, otherwise at least Shipped. Never moves an order back. */
-async function recomputeOrder(db: DbInstance, orderId: string): Promise<void> {
+/**
+ * Delivered when every parcel is, otherwise at least Shipped. Only a new parcel moves an order
+ * back; news about one that was already delivered never does.
+ */
+async function recomputeOrder(db: DbInstance, orderId: string, isNew: boolean): Promise<void> {
 	const [order] = await db
 		.select({ status: orders.status, arrivedBy: orders.arrivedBy })
 		.from(orders)
@@ -206,7 +217,7 @@ async function recomputeOrder(db: DbInstance, orderId: string): Promise<void> {
 
 	const next = parcels.every((p) => p.status === "delivered")
 		? "Delivered"
-		: order.status === "Placed"
+		: order.status === "Placed" || isNew
 			? "Shipped"
 			: order.status;
 	if (next === order.status) return;
@@ -244,7 +255,7 @@ export async function registerParcels(
 				sql`${orderParcels.easypostId} is null`,
 				ne(orderParcels.status, "delivered"),
 				lt(orderParcels.registerAttempts, MAX_ATTEMPTS),
-				gte(orders.orderDate, cutoffDay(today, REGISTER_WINDOW_DAYS))
+				onOrAfter(cutoffDay(today, REGISTER_WINDOW_DAYS))
 			)
 		)
 		.orderBy(asc(orderParcels.createdAt))

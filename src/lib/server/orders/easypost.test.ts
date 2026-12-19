@@ -1,7 +1,13 @@
 import { createHmac } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
-import { orderParcels, orderVendors, orders } from "$lib/server/db/schema";
+import {
+	orderEmailLinks,
+	orderEmails,
+	orderParcels,
+	orderVendors,
+	orders
+} from "$lib/server/db/schema";
 import {
 	createTracker,
 	getTracker,
@@ -227,6 +233,26 @@ describe("saveTracker", () => {
 		expect((await order(db)).status).toBe("Delivered");
 	});
 
+	it("reopens a Delivered order for a new parcel, but not for late news or a return", async () => {
+		const db = await seed({ status: "Delivered", parcels: ["1Z999", "1Z888"] });
+		await db
+			.update(orderParcels)
+			.set({ status: "delivered", carrierUpdatedAt: new Date("2026-12-17T10:00:00Z") })
+			.where(eq(orderParcels.id, "p1"));
+		await db.update(orderParcels).set({ status: "delivered" }).where(eq(orderParcels.id, "p2"));
+		await saveTracker(db, tracker());
+		await saveTracker(db, tracker({ id: "trk_2", tracking_code: "1Z888" }));
+		await saveTracker(db, tracker({ status: "return_to_sender" }));
+		await saveTracker(
+			db,
+			tracker({ status: "return_to_sender", updated_at: "2026-12-19T10:00:00Z" })
+		);
+		expect((await order(db)).status).toBe("Delivered");
+		await db.update(orderParcels).set({ status: "unknown" }).where(eq(orderParcels.id, "p2"));
+		await saveTracker(db, tracker({ id: "trk_2", tracking_code: "1Z888" }));
+		expect((await order(db)).status).toBe("Shipped");
+	});
+
 	it("never touches an order an admin marked as arrived", async () => {
 		const db = await seed({ status: "Delivered", arrivedBy: "admin1" });
 		await saveTracker(db, tracker());
@@ -256,6 +282,28 @@ describe("registerParcels", () => {
 		await db.update(orderParcels).set({ status: "unknown", easypostId: "trk_9" });
 		expect((await registerParcels(db, fn as never, "K", "2026-12-19")).registered).toBe(0);
 		expect(fn).not.toHaveBeenCalled();
+	});
+
+	it("registers a recent order without a date by its first email", async () => {
+		const db = await seed();
+		await db.update(orders).set({ orderDate: null });
+		const fn = vi.fn(async () => new Response(JSON.stringify(tracker())));
+		const mail = (id: string, receivedAt: Date) =>
+			db.insert(orderEmails).values({
+				id,
+				gmailId: id,
+				fromAddress: "a@b.com",
+				subject: "",
+				receivedAt,
+				bodyText: "",
+				createdAt: NOW
+			});
+		await mail("old", new Date("2026-10-01T12:00:00Z"));
+		await mail("new", new Date("2026-12-10T12:00:00Z"));
+		await db.insert(orderEmailLinks).values({ emailId: "old", orderId: "o1", did: "x" });
+		expect((await registerParcels(db, fn as never, "K", "2026-12-19")).registered).toBe(0);
+		await db.update(orderEmailLinks).set({ emailId: "new" });
+		expect((await registerParcels(db, fn as never, "K", "2026-12-19")).registered).toBe(1);
 	});
 
 	it("counts a failed attempt and carries on with the others", async () => {

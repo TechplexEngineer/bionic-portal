@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gte, inArray, not, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, not, or, type SQL } from "drizzle-orm";
 import type { DbInstance } from "$lib/server/db";
 import {
 	orderEmailAttachments,
@@ -13,8 +13,10 @@ import { localDate, trackingUrl } from "$lib/orders/format";
 import type { OrderInput } from "$lib/orders/requests";
 import type { Part } from "$lib/orders/search";
 import { orderGroup, orderNote, parcelNote, shownStatus } from "$lib/orders/status";
-import { compactKey, orderKey } from "$lib/orders/text";
+import { itemKey, orderKey } from "$lib/orders/text";
 import type { OrderStatus, ShownStatus } from "$lib/orders/types";
+import { firstEmailAt, newestFirst, onOrAfter, orderDay } from "./orderDay";
+import { TO_REVIEW } from "./waiting";
 
 /** Dates are New York days, YYYY-MM-DD; the page writes them out. */
 export type OrderView = {
@@ -43,11 +45,6 @@ export type OrderView = {
 
 type Viewer = { isAdmin: boolean; name: string };
 
-const TO_REVIEW = ["Needs review", "Couldn’t read"];
-
-const itemKey = (item: { sku: string; name: string }) =>
-	compactKey(item.sku) || compactKey(item.name) || item.name.trim().toLowerCase();
-
 const groupBy = <T>(rows: T[], key: (row: T) => string): Map<string, T[]> => {
 	const groups = new Map<string, T[]>();
 	for (const row of rows) {
@@ -60,10 +57,11 @@ const groupBy = <T>(rows: T[], key: (row: T) => string): Map<string, T[]> => {
 
 /** Everything ever bought, one entry for each vendor and part, for the search. */
 export async function loadParts(db: DbInstance): Promise<Part[]> {
-	const rows = await db
+	const found = await db
 		.select({
 			orderId: orders.id,
 			date: orders.orderDate,
+			firstEmail: firstEmailAt,
 			vendor: orderVendors.name,
 			vendorKey: orderVendors.nameKey,
 			name: orderItems.name,
@@ -74,12 +72,10 @@ export async function loadParts(db: DbInstance): Promise<Part[]> {
 		.from(orderItems)
 		.innerJoin(orders, eq(orderItems.orderId, orders.id))
 		.innerJoin(orderVendors, eq(orders.vendorId, orderVendors.id))
-		.orderBy(
-			desc(orders.orderDate),
-			desc(orders.createdAt),
-			asc(orders.id),
-			asc(orderItems.position)
-		);
+		.orderBy(desc(orders.createdAt), asc(orders.id), asc(orderItems.position));
+	const rows = found
+		.map((r) => ({ ...r, day: orderDay(r.date, r.firstEmail) }))
+		.sort((a, b) => newestFirst(a.day, b.day));
 
 	const parts = new Map<string, Part>();
 	for (const { orderId, date, vendor, vendorKey, name, sku, qty, unitCents } of rows) {
@@ -94,9 +90,6 @@ export async function loadParts(db: DbInstance): Promise<Part[]> {
 	}
 	return [...parts.values()];
 }
-
-/** An order without a date counts from the day it was added. Never null, so it is safe to negate. */
-const listDay = sql<string>`coalesce(${orders.orderDate}, date(${orders.createdAt} / 1000, 'unixepoch'))`;
 
 const yearBefore = (day: string) => `${Number(day.slice(0, 4)) - 1}${day.slice(4)}`;
 
@@ -122,15 +115,18 @@ export async function loadOrderList(
 		viewer = { isAdmin: false, name: "" }
 	}: { older: boolean; open: string | null; today: string; viewer?: Viewer }
 ): Promise<{ orders: OrderView[]; hasOlder: boolean }> {
-	const recent = or(gte(listDay, yearBefore(today)), open ? eq(orders.id, open) : undefined)!;
+	const recent = or(onOrAfter(yearBefore(today)), open ? eq(orders.id, open) : undefined)!;
 	const listed: SQL | undefined = older ? undefined : recent;
 
-	const rows = await db
-		.select({ order: orders, vendor: orderVendors.name })
+	const found = await db
+		.select({ order: orders, vendor: orderVendors.name, firstEmail: firstEmailAt })
 		.from(orders)
 		.innerJoin(orderVendors, eq(orders.vendorId, orderVendors.id))
 		.where(listed)
-		.orderBy(desc(listDay), desc(orders.createdAt), asc(orders.id));
+		.orderBy(desc(orders.createdAt), asc(orders.id));
+	const rows = found
+		.map((r) => ({ ...r, day: orderDay(r.order.orderDate, r.firstEmail) }))
+		.sort((a, b) => newestFirst(a.day, b.day));
 	const hasOlder =
 		!older &&
 		(await db.select({ id: orders.id }).from(orders).where(not(recent)).limit(1)).length > 0;
@@ -200,7 +196,7 @@ export async function loadOrderList(
 		return name === viewer.name ? "you" : name;
 	};
 
-	const views = rows.map(({ order, vendor }): OrderView => {
+	const views = rows.map(({ order, vendor, day }): OrderView => {
 		const lines = (itemsOf.get(order.id) ?? []).map(({ item }) => ({
 			name: item.name,
 			sku: item.sku,
@@ -210,7 +206,8 @@ export async function loadOrderList(
 		}));
 		const boxes = (parcelsOf.get(order.id) ?? []).map((r) => r.parcel);
 		const history = emailsOf.get(order.id) ?? [];
-		const stored = { ...order, status: order.status as OrderStatus, parcels: boxes };
+		const status = order.status as OrderStatus;
+		const stored = { ...order, orderDate: day, status, parcels: boxes };
 		const shown = shownStatus(stored, today);
 
 		const sources = history
@@ -240,7 +237,7 @@ export async function loadOrderList(
 			vendor,
 			date: order.orderDate,
 			shown,
-			group: orderGroup(shown, order.orderDate, today),
+			group: orderGroup(shown, day, today),
 			summary: lines.length
 				? lines[0].name + (lines.length > 1 ? ` + ${lines.length - 1} more` : "")
 				: "",
@@ -275,20 +272,21 @@ export async function countToReview(db: DbInstance): Promise<number> {
 	return row.n;
 }
 
-/** Orders dated on or after `since` (YYYY-MM-DD), oldest first, for matching part requests. */
+/** Orders of `since` (YYYY-MM-DD) or later, oldest first, for matching part requests. */
 export async function loadRequestOrders(db: DbInstance, since: string): Promise<OrderInput[]> {
-	const dated = gte(orders.orderDate, since);
+	const recent = onOrAfter(since);
 	const rows = await db
 		.select({
 			id: orders.id,
 			vendor: orderVendors.name,
 			orderNumber: orders.orderNumber,
-			date: orders.orderDate
+			date: orders.orderDate,
+			firstEmail: firstEmailAt
 		})
 		.from(orders)
 		.innerJoin(orderVendors, eq(orders.vendorId, orderVendors.id))
-		.where(dated)
-		.orderBy(asc(orders.orderDate), asc(orders.createdAt), asc(orders.id));
+		.where(recent)
+		.orderBy(asc(orders.createdAt), asc(orders.id));
 	const items = await db
 		.select({
 			orderId: orderItems.orderId,
@@ -298,10 +296,13 @@ export async function loadRequestOrders(db: DbInstance, since: string): Promise<
 		})
 		.from(orderItems)
 		.innerJoin(orders, eq(orderItems.orderId, orders.id))
-		.where(dated)
+		.where(recent)
 		.orderBy(asc(orderItems.position));
 	const itemsOf = groupBy(items, (i) => i.orderId);
-	return rows.map((order) => ({
+	const dated = rows
+		.map(({ firstEmail, date, ...order }) => ({ ...order, date: orderDay(date, firstEmail) }))
+		.sort((a, b) => newestFirst(b.date, a.date));
+	return dated.map((order) => ({
 		...order,
 		lines: (itemsOf.get(order.id) ?? []).map(({ name, sku, qty }) => ({
 			key: itemKey({ sku, name }),

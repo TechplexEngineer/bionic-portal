@@ -4,7 +4,7 @@ import { formatCents } from "$lib/orders/format";
 import { orderKey } from "$lib/orders/text";
 import { checkTotal } from "$lib/orders/totals";
 import type { Reading } from "$lib/orders/types";
-import { findOrder, vendorOf } from "./store";
+import { findOrder, UNKNOWN_VENDOR, vendorNameKey, vendorOf, type Vendor } from "./store";
 import { cleanNumber, hasNumber, listed, orderName } from "./wording";
 
 export type Doubt = {
@@ -41,6 +41,35 @@ function readingDoubt(reading: Reading): Doubt | null {
 		);
 	}
 	return null;
+}
+
+/**
+ * A known sender settles the vendor's name, so one vendor read under two names doesn't make two
+ * orders. A reading that names another known vendor is a doubt instead.
+ */
+export function settleVendor(
+	readings: Reading[],
+	sender: Pick<Vendor, "name" | "nameKey"> | null,
+	vendors: Pick<Vendor, "name" | "nameKey">[]
+): { readings: Reading[]; doubt: Doubt | null } {
+	const unknown = vendorNameKey(UNKNOWN_VENDOR);
+	if (!sender || sender.nameKey === unknown || !vendorOf({ vendor: sender.name })) {
+		return { readings, doubt: null };
+	}
+	for (const reading of readings) {
+		const key = reading.type === "none" ? "" : vendorNameKey(vendorOf(reading));
+		const other = vendors.find(
+			(v) => v.nameKey === key && ![sender.nameKey, unknown].includes(v.nameKey)
+		);
+		if (other) {
+			const reason = `This email comes from ${sender.name}, but it names ${other.name} as the vendor. Check the vendor, then save.`;
+			return { readings, doubt: review(reason, "Vendor not clear") };
+		}
+	}
+	return {
+		readings: readings.map((r) => (r.type === "none" ? r : { ...r, vendor: sender.name })),
+		doubt: null
+	};
 }
 
 function itemDoubt(reading: Reading): Doubt | null {

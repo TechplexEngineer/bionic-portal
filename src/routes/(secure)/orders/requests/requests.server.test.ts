@@ -498,6 +498,31 @@ describe("suggestions", () => {
 		expect((await rows())[0].rejectedLines).toEqual([line]);
 	});
 
+	it("keeps a confirm, a reject and an undo when the part number arrives later", async () => {
+		const admin = person("admin");
+		const id = await ask2(admin);
+		const order = await buy("REV Robotics", "", 2, "2026-12-18", "NEO Vortex brushless motor");
+		const setSku = (sku: string) => db.update(table.orderItems).set({ sku });
+		const line = (await maybe(admin))!.lineKey;
+		await actions.confirm(event(admin, { id, line }));
+		await setSku("REV-S652");
+		const [done] = (await view(admin)).ordered;
+		expect(done.id).toBe(id);
+		await setSku("");
+		const { seen } = (await view(admin)).ordered[0];
+		await actions.undo(event(admin, { id, seen }));
+		await setSku("REV-S652");
+		expect(await maybe(admin)).toBeNull();
+		const before = await rows();
+		expect(before[0].rejectedLines).toEqual([line]);
+		for (const name of ["confirm", "reject"] as const) {
+			for (const given of [line, `${order}:revs652`]) {
+				expect(status(await actions[name](event(admin, { id, line: given })))).toBe(409);
+			}
+		}
+		expect(await rows()).toEqual(before);
+	});
+
 	it("refuses to confirm a line that was rejected meanwhile", async () => {
 		const admin = person("admin");
 		const id = await ask2(admin);

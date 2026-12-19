@@ -1,4 +1,4 @@
-import { compactKey, scoreText, vendorKey } from "./text";
+import { compactKey, itemKey, scoreText, vendorKey } from "./text";
 
 export type RequestInput = {
 	id: string;
@@ -27,7 +27,12 @@ export type RequestMatch = {
 };
 
 export const lineKey = (orderId: string, item: { sku: string; name: string }): string =>
-	`${orderId}:${compactKey(item.sku) || compactKey(item.name)}`;
+	`${orderId}:${itemKey(item)}`;
+
+/** What a line can be saved under: its key, and the one it had before its part number was known. */
+export const lineKeys = (orderId: string, item: { sku: string; name: string }): string[] => [
+	...new Set([lineKey(orderId, item), lineKey(orderId, { sku: "", name: item.name })])
+];
 
 const byDate = (a: string | null, b: string | null) =>
 	a === b ? 0 : a === null ? 1 : b === null ? -1 : a < b ? -1 : 1;
@@ -48,14 +53,21 @@ export const matchRequests = (
 	// Lines of one order with the same key are one line: quantities add up, the first line names it.
 	const sortedOrders = orders
 		.map((o) => {
-			const merged = new Map<string, OrderInput["lines"][number]>();
+			const merged = new Map<string, OrderInput["lines"][number] & { saved: string[] }>();
 			for (const l of o.lines) {
-				const k = lineKey(o.id, l);
-				const have = merged.get(k);
-				if (have) have.qty += l.qty;
-				else merged.set(k, { ...l });
+				const keys = lineKeys(o.id, l);
+				const have = merged.get(keys[0]);
+				if (have) {
+					have.qty += l.qty;
+					have.saved.push(...keys);
+				} else merged.set(keys[0], { ...l, saved: keys });
 			}
-			return { ...o, lines: [...merged.values()] };
+			const lines = [...merged].map(([key, l]) => ({
+				...l,
+				// A line that has the key itself is the one that was meant.
+				saved: l.saved.filter((k) => k === key || !merged.has(k))
+			}));
+			return { ...o, lines };
 		})
 		.sort((a, b) => byDate(a.date, b.date));
 	const wanted = requests
@@ -71,11 +83,11 @@ export const matchRequests = (
 				if (o.date === null || o.date < q.requestedOn) continue;
 				for (const line of o.lines) {
 					const lk = lineKey(o.id, line);
-					if (q.rejectedLines.includes(lk)) continue;
+					if (q.rejectedLines.some((k) => line.saved.includes(k))) continue;
 					const free = left.get(lk) ?? line.qty;
 					if (free <= 0) continue;
 					const exact =
-						q.confirmedLine === lk ||
+						(q.confirmedLine !== null && line.saved.includes(q.confirmedLine)) ||
 						(!!q.part &&
 							compactKey(q.part) === compactKey(line.sku) &&
 							vendorKey(q.vendor) === vendorKey(o.vendor));

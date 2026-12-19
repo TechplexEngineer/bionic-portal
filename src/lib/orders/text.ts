@@ -54,6 +54,10 @@ export const scoreText = (text: string, hay: string): number => {
 
 export const compactKey = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 
+/** One part: its part number, or its name when it has none. */
+export const itemKey = (item: { sku: string; name: string }): string =>
+	compactKey(item.sku) || compactKey(item.name) || item.name.trim().toLowerCase();
+
 const COMPANY_ENDINGS = new Set(["inc", "llc", "ltd", "co", "corp", "company"]);
 
 /** Vendor name for comparing: "AndyMark, Inc." and "andymark" are the same vendor. */

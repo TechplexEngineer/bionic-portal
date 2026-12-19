@@ -87,6 +87,14 @@ export const compareItems = (now: SnapshotItem[], next: SnapshotItem[]): Change[
 	return changes;
 };
 
+/** Two readings of one email about the same order: the items of both, the rest of the first. */
+export const combineReadings = (a: Reading, b: Reading): Reading => {
+	const [first, next] = a.type === "order" ? [a, b] : [b, a];
+	const more =
+		!first.items.length || compareItems(first.items, next.items).length ? next.items : [];
+	return { ...first, items: [...first.items, ...more] };
+};
+
 // No "this year" to compare with, so the year is always shown.
 const fullDate = (date: string) => shortDate(date, "0000-01-01");
 

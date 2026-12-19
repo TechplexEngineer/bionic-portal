@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { checkTotal } from "$lib/orders/totals";
 import { compareReading, type OrderSnapshot } from "$lib/orders/compare";
 import { formatCents, localDate, shortDate } from "$lib/orders/format";
@@ -9,6 +9,7 @@ import { orderEmailAttachments, orderEmails, orderVendors } from "$lib/server/db
 import { inChunks } from "./batch";
 import { readEmail, type ReaderAi } from "./reader";
 import { parseSources } from "./vendorMatch";
+import { claimIsFree, namedVendor, senderVendor, TO_REVIEW } from "./waiting";
 
 export const MAX_INSTRUCTIONS = 2000;
 export const UNKNOWN_VENDOR = "This vendor no longer exists. Reload to see the list.";
@@ -25,9 +26,9 @@ export class QuotaReached extends Error {
 }
 export const NOT_READ_BEFORE = "Not read before";
 export const NEVER_READ = "Couldn’t be read this time";
-/** Same window as sync.ts: a claim older than this is abandoned. */
-const CLAIM_MS = 10 * 60_000;
 const TRIAL_EMAILS = 5;
+/** Emails without a vendor that a trial looks through for this vendor's. */
+const TRIAL_SEARCHED = 200;
 
 export type VendorRow = {
 	id: string;
@@ -40,10 +41,30 @@ export type VendorRow = {
 	waiting: number;
 };
 
-const WAITING = ["Needs review", "Couldn’t read"];
+type Known = { id: string; nameKey: string; emailSources: string };
+type Found = Pick<typeof orderEmails.$inferSelect, "fromAddress" | "bodyText" | "readings">;
+
+/** Whose an email without a stored vendor is: its sender's, else the one that was read. */
+const vendorIdOf = (email: Found, vendors: Known[]) =>
+	(senderVendor(email, vendors) ?? namedVendor(email.readings, vendors))?.id;
+
+const matchColumns = {
+	id: orderEmails.id,
+	fromAddress: orderEmails.fromAddress,
+	bodyText: orderEmails.bodyText,
+	readings: orderEmails.readings
+};
+
+/** Emails held for review or unreadable that no person has handled. */
+const isWaiting = and(inArray(orderEmails.status, TO_REVIEW), isNull(orderEmails.reviewedBy));
+const waitingWithoutVendor = (db: DbInstance) =>
+	db
+		.select(matchColumns)
+		.from(orderEmails)
+		.where(and(isNull(orderEmails.vendorId), isWaiting));
 
 export async function loadVendors(db: DbInstance): Promise<VendorRow[]> {
-	const [vendors, counts] = await Promise.all([
+	const [vendors, counts, unassigned] = await Promise.all([
 		db
 			.select()
 			.from(orderVendors)
@@ -51,10 +72,15 @@ export async function loadVendors(db: DbInstance): Promise<VendorRow[]> {
 		db
 			.select({ vendorId: orderEmails.vendorId, n: sql<number>`count(*)` })
 			.from(orderEmails)
-			.where(and(inArray(orderEmails.status, WAITING), isNull(orderEmails.reviewedBy)))
-			.groupBy(orderEmails.vendorId)
+			.where(isWaiting)
+			.groupBy(orderEmails.vendorId),
+		waitingWithoutVendor(db)
 	]);
 	const waiting = new Map(counts.map((c) => [c.vendorId, Number(c.n)]));
+	for (const email of unassigned) {
+		const id = vendorIdOf(email, vendors);
+		if (id) waiting.set(id, (waiting.get(id) ?? 0) + 1);
+	}
 	return vendors.map((v) => ({
 		id: v.id,
 		name: v.name,
@@ -103,6 +129,7 @@ export async function saveVendor(
 		.select({
 			id: orderVendors.id,
 			name: orderVendors.name,
+			nameKey: orderVendors.nameKey,
 			emailSources: orderVendors.emailSources
 		})
 		.from(orderVendors);
@@ -124,27 +151,30 @@ export async function saveVendor(
 	if (!saved.length) return failed(404, UNKNOWN_VENDOR);
 
 	// Done and reviewed emails stay. One being read right now is not touched.
-	const back = await db
-		.update(orderEmails)
-		.set({
-			status: "New",
-			attempts: 0,
-			claimedAt: null,
-			version: sql`${orderEmails.version} + 1`
-		})
-		.where(
-			and(
-				eq(orderEmails.vendorId, vendor.id),
-				inArray(orderEmails.status, WAITING),
-				isNull(orderEmails.reviewedBy),
-				or(
-					isNull(orderEmails.claimedAt),
-					lt(orderEmails.claimedAt, new Date(now.getTime() - CLAIM_MS))
-				)
-			)
-		)
-		.returning({ id: orderEmails.id });
-	return { ok: true, name: vendor.name, emailSources, waiting: back.length };
+	const known = vendors.map((v) => (v.id === vendor.id ? { ...v, emailSources } : v));
+	const found = (await waitingWithoutVendor(db))
+		.filter((email) => vendorIdOf(email, known) === vendor.id)
+		.map((email) => email.id);
+	let waiting = 0;
+	for (const which of [
+		eq(orderEmails.vendorId, vendor.id),
+		...inChunks(found, 80).map((ids) => inArray(orderEmails.id, ids))
+	]) {
+		const back = await db
+			.update(orderEmails)
+			.set({
+				status: "New",
+				reason: "",
+				result: "",
+				attempts: 0,
+				claimedAt: null,
+				version: sql`${orderEmails.version} + 1`
+			})
+			.where(and(which, isWaiting, claimIsFree(now)))
+			.returning({ id: orderEmails.id });
+		waiting += back.length;
+	}
+	return { ok: true, name: vendor.name, emailSources, waiting };
 }
 
 /** The notice shown after a save. */
@@ -238,10 +268,21 @@ export async function tryInstructions(
 	const { db, env } = deps;
 	const today = localDate(deps.now?.() ?? new Date());
 	const hasText = sql`(${orderEmails.bodyText} <> '' or exists (select 1 from ${orderEmailAttachments} where ${orderEmailAttachments.emailId} = ${orderEmails.id} and ${orderEmailAttachments.contentType} = 'application/pdf' and coalesce(${orderEmailAttachments.text}, '') <> ''))`;
+	const unassigned = await db
+		.select(matchColumns)
+		.from(orderEmails)
+		.where(and(isNull(orderEmails.vendorId), hasText))
+		.orderBy(desc(orderEmails.receivedAt))
+		.limit(TRIAL_SEARCHED);
+	const vendors = await db.select().from(orderVendors);
+	const found = unassigned
+		.filter((email) => vendorIdOf(email, vendors) === input.id)
+		.slice(0, TRIAL_EMAILS)
+		.map((email) => email.id);
 	const emails = await db
 		.select()
 		.from(orderEmails)
-		.where(and(eq(orderEmails.vendorId, input.id), hasText))
+		.where(and(or(eq(orderEmails.vendorId, input.id), inArray(orderEmails.id, found)), hasText))
 		.orderBy(desc(orderEmails.receivedAt))
 		.limit(TRIAL_EMAILS);
 	if (!emails.length) return [];

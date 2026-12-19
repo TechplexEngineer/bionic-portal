@@ -114,6 +114,18 @@ describe("loadParts", () => {
 		expect(parts[1].vendor).toBe("AndyMark");
 	});
 
+	it("puts the purchase of an undated order where its first email belongs", async () => {
+		await addOrder("old", "AndyMark", "2026-01-01", [{ name: "Belt", qty: 1 }]);
+		await addOrder("undated", "AndyMark", null, [{ name: "Belt", qty: 2 }]);
+		await addEmail("e1", "2026-12-10T15:00:00Z");
+		await link("e1", "undated", "x");
+		const [belt] = await loadParts(db);
+		expect(belt.purchases.map((p) => [p.orderId, p.date])).toEqual([
+			["undated", null],
+			["old", "2026-01-01"]
+		]);
+	});
+
 	it("adds up one part listed twice on an order and puts undated orders last", async () => {
 		await addOrder("undated", "AndyMark", null, [{ name: "Belt", qty: 1 }]);
 		await addOrder("dated", "AndyMark", "2026-01-01", [
@@ -158,12 +170,26 @@ describe("loadOrderList", () => {
 		expect(await ids({ open: "nothing" })).toEqual([["recent"], true]);
 	});
 
-	it("keeps an undated order by the day it was added", async () => {
-		await addOrder("undated", "AndyMark", null);
-		await addOrder("longAgo", "AndyMark", null, [], { createdAt: new Date("2025-01-01") });
+	it("places an undated order by the New York day of its first email", async () => {
+		// 11:30 pm on Dec 17, 2025 in New York is one day too old; half an hour later is not.
+		await addOrder("justOld", "AndyMark", null);
+		await addEmail("e1", "2025-12-18T04:30:00Z");
+		await link("e1", "justOld", "x");
+		await addOrder("justIn", "AndyMark", null);
+		await addEmail("e2", "2025-12-18T05:00:00Z");
+		await link("e2", "justIn", "x");
+		await addEmail("e3", "2026-12-18T05:00:00Z");
+		await link("e3", "justIn", "x");
+		await addOrder("dated", "AndyMark", "2026-01-01");
 		const { orders, hasOlder } = await loadOrderList(db, base);
-		expect(orders.map((o) => [o.id, o.date])).toEqual([["undated", null]]);
+		// Old enough to have gone quiet, and shown without a date that nobody printed.
+		expect(orders.map((o) => [o.id, o.date, o.group])).toEqual([
+			["dated", "2026-01-01", "No delivery update"],
+			["justIn", null, "No delivery update"]
+		]);
 		expect(hasOlder).toBe(true);
+		const all = await loadOrderList(db, { ...base, older: true });
+		expect(all.orders.map((o) => o.id)).toEqual(["dated", "justIn", "justOld"]);
 	});
 
 	it("shows the receipt total, else the sum of the items when every price is known", async () => {
@@ -315,6 +341,25 @@ describe("countToReview", () => {
 });
 
 describe("loadRequestOrders", () => {
+	it("uses the New York day of the first email for an order without a date", async () => {
+		await addOrder("early", "AndyMark", null, [{ ...GEAR, qty: 1 }]);
+		await addEmail("e1", "2026-12-10T04:59:00Z");
+		await link("e1", "early", "x");
+		await addOrder("on", "AndyMark", null, [{ ...GEAR, qty: 1 }]);
+		await addEmail("e2", "2026-12-12T15:00:00Z");
+		await addEmail("e3", "2026-12-10T05:00:00Z");
+		await link("e2", "on", "x");
+		await link("e3", "on", "x");
+		await addOrder("dated", "AndyMark", "2026-12-11", [{ ...GEAR, qty: 1 }]);
+		const found = await loadRequestOrders(db, "2026-12-10");
+		expect(found.map((o) => [o.id, o.date, o.lines.length])).toEqual([
+			["on", "2026-12-10", 1],
+			["dated", "2026-12-11", 1]
+		]);
+		// Nothing is stored: a later receipt with the real date must not look like a disagreement.
+		expect((await db.select().from(table.orders)).map((o) => o.orderDate)).toContain(null);
+	});
+
 	it("gives dated orders since a day, ready for matching", async () => {
 		await addOrder("before", "AndyMark", "2026-12-01", [{ ...GEAR, qty: 9 }]);
 		await addOrder("on", "AndyMark", "2026-12-10", [{ ...GEAR, qty: 2 }]);

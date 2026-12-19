@@ -4,6 +4,7 @@ import { orderParcels, orders, partRequests } from "$lib/server/db/schema";
 import { localDate, shortDate, today as newYorkToday } from "$lib/orders/format";
 import { readLink, WCP } from "$lib/orders/links";
 import {
+	lineKeys,
 	matchRequests,
 	type OrderInput,
 	type RequestInput,
@@ -11,6 +12,7 @@ import {
 } from "$lib/orders/requests";
 import { orderNote, parcelNote, shownStatus } from "$lib/orders/status";
 import type { OrderStatus } from "$lib/orders/types";
+import { firstEmailAt, orderDay } from "./orderDay";
 import { loadRequestOrders } from "./queries";
 
 type Viewer = { id: string; role: string };
@@ -108,15 +110,19 @@ async function readState(db: DbInstance) {
 async function orderFacts(db: DbInstance, ids: string[], today: string) {
 	const facts = new Map<string, { status: string; note: string }>();
 	for (const some of chunks(ids)) {
-		const rows = await db.select().from(orders).where(inArray(orders.id, some));
+		const rows = await db
+			.select({ order: orders, firstEmail: firstEmailAt })
+			.from(orders)
+			.where(inArray(orders.id, some));
 		const parcels = await db
 			.select()
 			.from(orderParcels)
 			.where(inArray(orderParcels.orderId, some))
 			.orderBy(asc(orderParcels.createdAt));
-		for (const order of rows) {
+		for (const { order, firstEmail } of rows) {
 			const boxes = parcels.filter((p) => p.orderId === order.id);
-			const stored = { ...order, status: order.status as OrderStatus, parcels: boxes };
+			const orderDate = orderDay(order.orderDate, firstEmail);
+			const stored = { ...order, orderDate, status: order.status as OrderStatus, parcels: boxes };
 			const shown = shownStatus(stored, today);
 			const shipping = boxes.map((p) => parcelNote(p, today)).join(". ");
 			facts.set(order.id, {
@@ -429,7 +435,11 @@ async function currentSuggestion(db: DbInstance, id: string, lineKey: string) {
 	const row = state.rows.find((r) => r.id === id);
 	const maybe = state.matches.get(id)?.maybe;
 	if (!row || row.markedBy !== null || !maybe || maybe.lineKey !== lineKey) return null;
-	return { row, maybe, vendor: state.orders.find((o) => o.id === maybe.orderId)?.vendor ?? "" };
+	const order = state.orders.find((o) => o.id === maybe.orderId);
+	const keys = (order?.lines ?? [])
+		.map((line) => lineKeys(maybe.orderId, line))
+		.filter(([key]) => key === lineKey);
+	return { row, maybe, vendor: order?.vendor ?? "", keys: [...new Set(keys.flat())] };
 }
 
 const changedSuggestion: Failure = {
@@ -437,8 +447,14 @@ const changedSuggestion: Failure = {
 	message: "That suggestion has changed. Reload to see it."
 };
 
-const notRejected = (lineKey: string) =>
-	sql`not exists (select 1 from json_each(${partRequests.rejectedLines}) where value = ${lineKey})`;
+/** Not rejected under any of the line's keys, also not since it was read. */
+const notRejected = (keys: string[]) =>
+	and(
+		...keys.map(
+			(key) =>
+				sql`not exists (select 1 from json_each(${partRequests.rejectedLines}) where value = ${key})`
+		)
+	);
 
 export async function confirmSuggestion(
 	db: DbInstance,
@@ -463,7 +479,7 @@ export async function confirmSuggestion(
 				found.row.confirmedLine === null
 					? isNull(partRequests.confirmedLine)
 					: eq(partRequests.confirmedLine, found.row.confirmedLine),
-				notRejected(lineKey)
+				notRejected(found.keys)
 			)
 		)
 		.returning({ id: partRequests.id });
@@ -485,7 +501,7 @@ export async function rejectSuggestion(
 				eq(partRequests.id, id),
 				isNull(partRequests.removedAt),
 				isNull(partRequests.markedBy),
-				notRejected(lineKey)
+				notRejected(found.keys)
 			)
 		)
 		.returning({ id: partRequests.id });

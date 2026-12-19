@@ -107,6 +107,53 @@ describe("saveVendor", () => {
 		});
 	});
 
+	describe("waiting emails without a vendor yet", () => {
+		const unknown = { vendorId: null, fromAddress: "coach@team.org" };
+		beforeEach(async () => {
+			await email("e1", "Couldn’t read", { vendorId: null, reason: "Old", result: "Old" });
+			await email("e2", "Needs review", {
+				...unknown,
+				bodyText: "---------- Forwarded message ---------\nFrom: <x@andymark.com>"
+			});
+			await email("e3", "Needs review", {
+				...unknown,
+				readings: [reading({ vendor: "Andymark, Inc." })]
+			});
+			await email("e4", "Needs review", unknown);
+			await email("e5", "Needs review", { vendorId: null, fromAddress: "x@rev.com" });
+			// The sender counts more than the name that was read.
+			await email("e6", "Needs review", {
+				vendorId: null,
+				fromAddress: "x@rev.com",
+				readings: [reading()]
+			});
+		});
+
+		it("are counted and sent back too, without the old reason and result", async () => {
+			expect((await loadVendors(db)).map((v) => v.waiting)).toEqual([3, 2]);
+			expect(await save()).toMatchObject({ ok: true, waiting: 3 });
+			const rows = await db.select().from(table.orderEmails);
+			const back = rows.filter((r) => r.status === "New");
+			expect(back.map((r) => r.id).sort()).toEqual(["e1", "e2", "e3"]);
+			for (const r of back) expect(r).toMatchObject({ attempts: 0, reason: "", result: "" });
+		});
+
+		it("are found by a source that was only just entered", async () => {
+			expect(await save({ emailSources: "andymark.com, coach@team.org" })).toMatchObject({
+				waiting: 4
+			});
+		});
+
+		it("are tried too", async () => {
+			const ai = { run: async () => answer({ items: [], total: "" }) };
+			const out = await tryInstructions(
+				{ db, env: { AI: ai }, now: () => NOW },
+				{ id: "am", instructions: "" }
+			);
+			expect(out.map((r) => r.emailId)).toEqual(["e1", "e2", "e3"]);
+		});
+	});
+
 	it("words the notice for one and for several", () => {
 		expect(savedNotice("AndyMark", 0)).toBe(
 			"Saved for AndyMark. New emails will be read this way."

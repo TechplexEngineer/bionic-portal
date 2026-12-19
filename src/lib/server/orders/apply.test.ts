@@ -200,8 +200,25 @@ describe("filling", () => {
 		const { did } = await apply([shipping({ delivered: true, parcels: [] })]);
 		expect(did).toEqual(["Marked the order delivered"]);
 		await apply([confirmation()]);
+		await apply([shipping({ parcels: [] })]);
+		expect((await onlyOrder()).status).toBe("Delivered");
+	});
+
+	it("reopens a Delivered order for a new parcel, unless a person marked it arrived", async () => {
+		await apply([confirmation({ parcels: [UPS] })]);
+		await apply([shipping({ delivered: true })]);
+		// The same parcel again is old news.
 		await apply([shipping()]);
 		expect((await onlyOrder()).status).toBe("Delivered");
+		await apply([shipping({ delivered: true, parcels: [{ ...UPS, trackingNumber: "1Z2" }] })]);
+		expect((await onlyOrder()).status).toBe("Delivered");
+		const { did } = await apply([shipping({ parcels: [FEDEX] })]);
+		expect(did).toEqual(["Added the FedEx tracking number"]);
+		expect((await onlyOrder()).status).toBe("Shipped");
+
+		await db.update(table.orders).set({ status: "Delivered", arrivedBy: "Maya" });
+		await apply([shipping({ parcels: [{ carrier: "USPS", trackingNumber: "9400" }] })]);
+		expect(await onlyOrder()).toMatchObject({ status: "Delivered", arrivedBy: "Maya" });
 	});
 
 	it("fills blanks only", async () => {
@@ -978,6 +995,80 @@ describe("what an order keeps when an email leaves it", () => {
 			status: "Shipped"
 		});
 		expect((await orderNumbered("S-3")).items).toHaveLength(2);
+	});
+
+	describe("with another order email", () => {
+		const good = confirmation({
+			orderDate: "2026-12-11",
+			items: [NEO, { ...FLEX, unitCents: null }],
+			totalCents: 36000
+		});
+		const receive = (id: string, day: number, status = "Read") =>
+			db
+				.update(table.orderEmails)
+				.set({ receivedAt: new Date(Date.UTC(2026, 11, day)), status })
+				.where(eq(table.orderEmails.id, id));
+		const wrong = confirmation({
+			orderDate: "2026-11-01",
+			items: [{ ...NEO, qty: 9 }],
+			shippingCents: 700,
+			taxCents: null,
+			totalCents: 81700
+		});
+		const facts = async () => {
+			const o = await orderNumbered("S-1015");
+			return {
+				date: o.orderDate,
+				money: [o.shippingCents, o.taxCents, o.discountCents, o.totalCents],
+				items: o.items.map((i) => [i.name, i.sku, i.qty, i.unitCents])
+			};
+		};
+		/** Linked to the order, though the order was never changed to what it says. */
+		const addUsed = async (reading: Reading, day: number, status?: string) => {
+			const email = await addEmail([reading]);
+			const { id } = await orderNumbered("S-1015");
+			await db.insert(table.orderEmailLinks).values({ emailId: email.id, orderId: id, did: "x" });
+			await receive(email.id, day, status);
+		};
+
+		it("goes back to the latest one's details, with gaps filled from the others", async () => {
+			const { email } = await apply([wrong]);
+			await addUsed(confirmation({ taxCents: 5, discountCents: 10, totalCents: 1 }), 2);
+			await addUsed({ ...good, taxCents: null }, 3);
+			await apply(none, "replace", email);
+			expect(await facts()).toEqual({
+				date: "2026-12-11",
+				money: [0, 5, 10, 36000],
+				items: [
+					[NEO.name, NEO.sku, 2, 9000],
+					[FLEX.name, FLEX.sku, 2, 9000]
+				]
+			});
+		});
+
+		it("prefers the one a person corrected, also when the email moves", async () => {
+			const { email } = await apply([wrong]);
+			await addUsed(
+				confirmation({ items: [{ ...NEO, qty: 3 }], totalCents: 27000 }),
+				2,
+				"Corrected"
+			);
+			await addUsed(good, 3);
+			await apply([{ ...wrong, orderNumber: "S-3" }], "replace", email);
+			expect(await facts()).toMatchObject({
+				money: [0, 0, null, 27000],
+				items: [[NEO.name, NEO.sku, 3, 9000]]
+			});
+			expect((await orderNumbered("S-3")).items.map((i) => i.qty)).toEqual([9]);
+		});
+
+		it("changes nothing when a shipping email leaves", async () => {
+			await apply([good]);
+			await db.update(table.orders).set({ totalCents: 123 });
+			const { email } = await apply([shipping()]);
+			await apply(none, "replace", email);
+			expect((await facts()).money[3]).toBe(123);
+		});
 	});
 
 	it("looks only at the readings about that order", async () => {

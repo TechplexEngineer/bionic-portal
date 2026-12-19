@@ -1,4 +1,4 @@
-import { and, asc, count, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, count, eq, inArray, sql } from "drizzle-orm";
 import type { DbInstance } from "$lib/server/db";
 import {
 	kvStore,
@@ -11,8 +11,9 @@ import { localDate } from "$lib/orders/format";
 import type { EmailStatus, Reading } from "$lib/orders/types";
 import { applyReadings, findDoubt, type Doubt } from "./apply";
 import { inChunks, runBatch } from "./batch";
+import { settleVendor } from "./doubts";
 import { registerParcels } from "./easypost";
-import { getConnection, GmailError, openGmail, type GmailClient, type GmailEnv } from "./gmail";
+import { GmailError, openGmail, type GmailClient, type GmailEnv } from "./gmail";
 import {
 	decodeBase64Url,
 	htmlToText,
@@ -21,8 +22,8 @@ import {
 	type ParsedMessage
 } from "./gmailMessage";
 import { isQuotaError, pdfToText, readEmail, type ReaderAi } from "./reader";
-import { vendorNameKey, type Vendor } from "./store";
-import { bareAddress, forwardedSender, matchVendorByAddress } from "./vendorMatch";
+import { bareAddress } from "./vendorMatch";
+import { claimIsFree, namedVendor, senderVendor, vendorSender } from "./waiting";
 
 export type SyncEnv = GmailEnv & {
 	AI?: Pick<ReaderAi, "run" | "toMarkdown">;
@@ -56,7 +57,6 @@ const MAX_STORED = 40;
 /** Failures in one run before leaving the rest for the next. */
 const MAX_FAILED = 10;
 const MAX_TRIES = 5;
-const CLAIM_MS = 10 * 60_000;
 const FETCH_TIMEOUT_MS = 30_000;
 /** Two reads by two models still end within the claim. */
 const AI_TIMEOUT_MS = 90_000;
@@ -382,9 +382,6 @@ const NO_TEXT = couldNotRead(
 const heldSince = (id: string, claimedAt: Date) =>
 	and(eq(orderEmails.id, id), eq(orderEmails.status, "New"), eq(orderEmails.claimedAt, claimedAt));
 
-const claimIsFree = (now: Date) =>
-	or(isNull(orderEmails.claimedAt), lt(orderEmails.claimedAt, new Date(now.getTime() - CLAIM_MS)));
-
 /** The text of each PDF, saved after the first time, and why a PDF gave none. */
 async function readPdfs(deps: SyncDeps, ai: Ai, email: Email) {
 	const { db, env } = deps;
@@ -432,14 +429,6 @@ async function readPdfs(deps: SyncDeps, ai: Ai, email: Email) {
 	return { texts, problem };
 }
 
-/** The sender to learn a new vendor's domain from: never the team's own. */
-async function vendorSender(db: DbInstance, email: Email, forwarded: string | null) {
-	const address = forwarded ?? email.fromAddress;
-	const domain = (a: string | undefined) => a?.split("@")[1]?.toLowerCase();
-	const own = domain((await getConnection(db))?.email);
-	return own && domain(address) === own ? "" : address;
-}
-
 /** The AI's limit is used up: nothing is wrong with the email, and the next one would fail too. */
 class QuotaError extends Error {
 	constructor() {
@@ -460,10 +449,8 @@ async function readClaimed(
 	if (!email.bodyText.trim() && !texts.length) return problem ?? NO_TEXT;
 
 	const vendors = await db.select().from(orderVendors);
-	const forwarded = forwardedSender(email.bodyText);
-	let vendor: Vendor | null =
-		matchVendorByAddress(email.fromAddress, vendors) ??
-		(forwarded ? matchVendorByAddress(forwarded, vendors) : null);
+	const sender = senderVendor(email, vendors);
+	let vendor = sender;
 
 	const read = async (instructions: string) => {
 		const answer = await readEmail(
@@ -485,18 +472,17 @@ async function readClaimed(
 
 	const used = vendor?.instructions.trim() ?? "";
 	let readings = await read(used);
-	if (readings && !used) {
-		const name = readings.find((r) => r.vendor.trim())?.vendor;
-		const named = name ? vendors.find((v) => v.nameKey === vendorNameKey(name)) : undefined;
-		if (named?.instructions.trim()) {
-			vendor = named;
-			readings = (await read(named.instructions)) ?? readings;
-		} else vendor ??= named ?? null;
+	if (readings && !sender) {
+		vendor = namedVendor(readings, vendors);
+		if (vendor?.instructions.trim()) readings = (await read(vendor.instructions)) ?? readings;
 	}
 	if (!readings) return { ...NO_SENSE, vendorId: vendor?.id };
 	if (problem && readings.every((r) => r.type === "none")) {
 		return { ...problem, vendorId: vendor?.id };
 	}
+
+	const settled = settleVendor(readings, sender, vendors);
+	readings = settled.readings;
 
 	const pdfLost = problem && problem !== SCAN ? problem : null;
 	const held = (doubt: Doubt): Outcome => ({
@@ -505,7 +491,7 @@ async function readClaimed(
 		readings,
 		vendorId: vendor?.id
 	});
-	const doubt = await findDoubt(db, readings);
+	const doubt = settled.doubt ?? (await findDoubt(db, readings));
 	if (doubt) return held(doubt);
 	if (pdfLost) {
 		return {
@@ -519,9 +505,9 @@ async function readClaimed(
 
 	// Another run may have taken over while the AI was answering.
 	if (!(await renewClaim())) return null;
-	const sender = await vendorSender(db, email, forwarded);
+	const from = { id: email.id, fromAddress: await vendorSender(db, email) };
 	// Before the readings are stored: the old ones tell it what changed.
-	const applied = await applyReadings(db, { id: email.id, fromAddress: sender }, readings, "fill");
+	const applied = await applyReadings(db, from, readings, "fill");
 	if (applied.doubt) return held(applied.doubt);
 
 	let vendorId = vendor?.id;

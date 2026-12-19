@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, lt, ne, notInArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, notInArray, sql } from "drizzle-orm";
 import type { DbInstance } from "$lib/server/db";
 import {
 	orderEmailAttachments,
@@ -8,7 +8,7 @@ import {
 	orderVendors
 } from "$lib/server/db/schema";
 import {
-	compareItems,
+	combineReadings,
 	compareReading,
 	pairItems,
 	type Change,
@@ -20,20 +20,16 @@ import { orderKey } from "$lib/orders/text";
 import type { EmailStatus, Reading } from "$lib/orders/types";
 import { applyReadings, findDoubt, keepOrder, type Confirmed, type Conflict } from "./apply";
 import { inChunks } from "./batch";
-import { needsOrder } from "./doubts";
-import { getConnection } from "./gmail";
+import { needsOrder, settleVendor } from "./doubts";
 import { findOrder, loadOrder, vendorOf, type OrderWithParts } from "./store";
-import { forwardedSender } from "./vendorMatch";
+import { CLAIM_MS, claimIsFree, senderVendor, TO_REVIEW, vendorSender } from "./waiting";
 import { cleanNumber, hasNumber } from "./wording";
 
 export type { Conflict } from "./apply";
 type Email = typeof orderEmails.$inferSelect;
 
-const TO_REVIEW: string[] = ["Needs review", "Couldn’t read"] satisfies EmailStatus[];
 const WAITING: string[] = ["New", ...TO_REVIEW];
 const DONE_SHOWN = 100;
-/** As long as the sync holds an email it is reading. */
-const CLAIM_MS = 10 * 60_000;
 
 // ---------------------------------------------------------------------------
 // The list
@@ -155,12 +151,7 @@ async function findTargets(
 		if (!order) continue;
 		const first = targets.get(order.id)?.reading;
 		if (!first) targets.set(order.id, { order, reading });
-		else {
-			const [known, next] = first.type === "order" ? [first, reading] : [reading, first];
-			const more =
-				!known.items.length || compareItems(known.items, next.items).length ? next.items : [];
-			targets.set(order.id, { order, reading: { ...known, items: [...known.items, ...more] } });
-		}
+		else targets.set(order.id, { order, reading: combineReadings(first, reading) });
 	}
 	return targets;
 }
@@ -283,8 +274,10 @@ export async function loadEmail(db: DbInstance, id: string) {
 	const waits = TO_REVIEW.includes(email.status);
 	let { reason } = email;
 	if (email.status === "Needs review" && email.readings.length) {
+		const vendors = await db.select().from(orderVendors);
+		const { doubt } = settleVendor(email.readings, senderVendor(email, vendors), vendors);
 		reason =
-			(await findDoubt(db, email.readings))?.reason ??
+			(doubt ?? (await findDoubt(db, email.readings)))?.reason ??
 			"This email can be used now. Save it to finish.";
 	}
 	return {
@@ -372,14 +365,7 @@ async function whileHeld(
 		.update(orderEmails)
 		.set({ claimedAt })
 		.where(
-			and(
-				eq(orderEmails.id, emailId),
-				eq(orderEmails.version, version),
-				or(
-					isNull(orderEmails.claimedAt),
-					lt(orderEmails.claimedAt, new Date(claimedAt.getTime() - CLAIM_MS))
-				)
-			)
+			and(eq(orderEmails.id, emailId), eq(orderEmails.version, version), claimIsFree(claimedAt))
 		)
 		.returning();
 	if (!email) {
@@ -431,14 +417,6 @@ async function whileHeld(
 	}
 }
 
-/** The sender to learn a new vendor's domain from: never the team's own. */
-async function senderOf(db: DbInstance, email: Email): Promise<string> {
-	const address = forwardedSender(email.bodyText) ?? email.fromAddress;
-	const domain = (a: string | undefined) => a?.split("@")[1]?.toLowerCase();
-	const own = domain((await getConnection(db))?.email);
-	return own && domain(address) === own ? "" : address;
-}
-
 /** What the form shows of these readings, to tell whether the admin changed anything. */
 const asShown = (readings: Reading[]) =>
 	JSON.stringify(
@@ -471,7 +449,7 @@ export async function saveReview(
 		}
 
 		// Before the readings are stored: the old ones tell what was corrected.
-		const sender = { id: email.id, fromAddress: await senderOf(db, email) };
+		const sender = { id: email.id, fromAddress: await vendorSender(db, email) };
 		const applied = await applyReadings(db, sender, readings, "replace", { confirmed });
 		if (applied.conflicts?.length) return differs(applied.conflicts);
 		const isNone = readings.every((r) => r.type === "none");
@@ -503,7 +481,7 @@ export async function updateFromEmail(
 		}
 		const conflicts = unconfirmed(await findConflicts(db, email, readings), confirmed);
 		if (conflicts.length) return differs(conflicts);
-		const sender = { id: email.id, fromAddress: await senderOf(db, email) };
+		const sender = { id: email.id, fromAddress: await vendorSender(db, email) };
 		const applied = await applyReadings(db, sender, readings, "replace", { confirmed });
 		if (applied.conflicts?.length) return differs(applied.conflicts);
 		return {
@@ -533,7 +511,7 @@ export async function keepAsIs(db: DbInstance, request: ReviewRequest): Promise<
 				"This email also has another order that needs a look. Choose “Edit by hand”."
 			);
 			if (await findDoubt(db, fresh)) return unclear;
-			const sender = { id: email.id, fromAddress: await senderOf(db, email) };
+			const sender = { id: email.id, fromAddress: await vendorSender(db, email) };
 			const applied = await applyReadings(db, sender, fresh, "fill");
 			if (applied.doubt) return unclear;
 			results.push(applied.result);
