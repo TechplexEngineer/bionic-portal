@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
 	ago,
+	checkedText,
 	daysBetween,
 	formatCents,
+	formatUnitPrice,
 	localDate,
 	parseMoney,
 	shortDate,
@@ -54,5 +56,22 @@ describe("format", () => {
 		expect(trackingUrl("DHL", "123")).toContain("dhl.com");
 		expect(trackingUrl("Pigeon", "123")).toBeNull();
 		expect(trackingUrl("UPS", " ")).toBeNull();
+	});
+	it("keeps the extra digits of a price below a cent", () => {
+		expect(formatUnitPrice(1399)).toBe("$13.99");
+		expect(formatUnitPrice(12.34)).toBe("$0.1234");
+		expect(formatUnitPrice(120000.5)).toBe("$1,200.005");
+	});
+	it("says when Gmail was last checked", () => {
+		const now = new Date("2026-12-18T17:00:00Z");
+		const before = (minutes: number) => checkedText(new Date(now.getTime() - minutes * 6e4), now);
+		expect(checkedText(null, now)).toBe("Gmail not checked yet");
+		expect(before(0.5)).toBe("Gmail checked just now");
+		expect(before(-1)).toBe("Gmail checked just now");
+		expect(before(12)).toBe("Gmail checked 12 min ago");
+		expect(before(60)).toBe("Gmail checked 1 hour ago");
+		expect(before(60 * 23)).toBe("Gmail checked 23 hours ago");
+		expect(before(60 * 24)).toBe("Gmail checked 1 day ago");
+		expect(before(60 * 72)).toBe("Gmail checked 3 days ago");
 	});
 });

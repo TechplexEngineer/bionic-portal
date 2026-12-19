@@ -71,6 +71,15 @@
 							href="/compete">Events</a
 						>
 					</li>
+					{#if ["user", "mentor", "admin"].includes(user.role)}
+						<li class="nav-item">
+							<a
+								class="nav-link {$page.url.pathname.startsWith('/orders') ? 'active' : ''}"
+								aria-current={$page.url.pathname.startsWith("/orders") ? "page" : undefined}
+								href="/orders">Orders</a
+							>
+						</li>
+					{/if}
 					{#if user.role === "admin" || user.role === "mentor"}
 						<li class="nav-item dropdown">
 							<a

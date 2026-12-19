@@ -1,0 +1,150 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { DbInstance } from "$lib/server/db";
+import * as table from "$lib/server/db/schema";
+import { addUser, createTestDb } from "$lib/server/orders/testDb";
+import { actions, load } from "./+page.server";
+import { load as layoutLoad } from "./+layout.server";
+
+const { syncOrders, lastChecked, refreshParcels } = vi.hoisted(() => ({
+	syncOrders: vi.fn(),
+	lastChecked: vi.fn(),
+	refreshParcels: vi.fn()
+}));
+vi.mock("$lib/server/orders/sync", () => ({ syncOrders, lastChecked }));
+vi.mock("$lib/server/orders/easypost", () => ({ refreshParcels }));
+
+const NOW = new Date();
+let db: DbInstance;
+beforeEach(async () => {
+	vi.clearAllMocks();
+	lastChecked.mockResolvedValue(null);
+	syncOrders.mockResolvedValue({
+		ok: true,
+		message: "2 new emails.",
+		found: 2,
+		read: 2,
+		waiting: 0
+	});
+	db = createTestDb();
+	await db.insert(table.orderVendors).values({ id: "v", name: "V", nameKey: "v", createdAt: NOW });
+	for (const status of ["Placed", "Delivered"]) {
+		await db
+			.insert(table.orders)
+			.values({ id: status, vendorId: "v", status, createdAt: NOW, updatedAt: new Date(0) });
+	}
+});
+
+const env = { EASYPOST_API_KEY: "key" };
+const event = (role: string | null, body: Record<string, string> = {}, path = "/orders") => {
+	const form = new FormData();
+	for (const [k, v] of Object.entries(body)) form.set(k, v);
+	return {
+		locals: { db, user: role ? addUser(db, role) : null },
+		url: new URL(`http://localhost${path}`),
+		request: new Request("http://localhost/orders", { method: "POST", body: form }),
+		platform: { env },
+		fetch: vi.fn()
+	} as never;
+};
+const statuses = async () =>
+	(await db.select().from(table.orders)).map((o) => [o.id, o.status, o.arrivedBy, o.version]);
+
+describe("orders access", () => {
+	const calls: [string, (e: never) => unknown][] = [
+		["page load", (e) => load(e)],
+		["layout load", (e) => layoutLoad(e)],
+		["check", (e) => actions.check(e)],
+		["arrived", (e) => actions.arrived(e)]
+	];
+	it.each(calls)("refuses parents and signed-out visitors: %s", async (_, call) => {
+		const run = async (role: string | null) => call(event(role, { id: "Placed" }));
+		await expect(run("parent")).rejects.toMatchObject({ status: 403 });
+		await expect(run(null)).rejects.toMatchObject({ status: 401 });
+		expect(syncOrders).not.toHaveBeenCalled();
+	});
+
+	it.each(["mentor", "user"])(
+		"refuses admin actions from a %s and changes nothing",
+		async (role) => {
+			await expect(actions.check(event(role))).rejects.toMatchObject({ status: 403 });
+			await expect(actions.arrived(event(role, { id: "Placed" }))).rejects.toMatchObject({
+				status: 403
+			});
+			expect(syncOrders).not.toHaveBeenCalled();
+			expect(refreshParcels).not.toHaveBeenCalled();
+			expect(await statuses()).toEqual([
+				["Placed", "Placed", null, 0],
+				["Delivered", "Delivered", null, 0]
+			]);
+		}
+	);
+});
+
+describe("orders loads", () => {
+	it("gives a student the orders and parts", async () => {
+		const data = (await load(event("user", {}, "/orders?open=Placed"))) as Record<string, unknown>;
+		expect(data).toMatchObject({ older: false, open: "Placed", hasOlder: false, parts: [] });
+		expect(data.orders).toHaveLength(2);
+		expect(data.today).toMatch(/^\d{4}-\d\d-\d\d$/);
+	});
+
+	it("gives the layout who is here, what waits and when Gmail was checked", async () => {
+		await db.insert(table.orderEmails).values({
+			gmailId: "g",
+			fromAddress: "a@example.com",
+			subject: "s",
+			receivedAt: NOW,
+			bodyText: "",
+			status: "Needs review",
+			createdAt: NOW
+		});
+		lastChecked.mockResolvedValue(new Date(Date.now() - 12 * 60_000));
+		expect(await layoutLoad(event("admin"))).toMatchObject({
+			isAdmin: true,
+			toReview: 1,
+			checkedText: "Gmail checked 12 min ago",
+			name: expect.stringMatching(/.+/)
+		});
+		expect(await layoutLoad(event("mentor"))).toMatchObject({ isAdmin: false });
+	});
+});
+
+describe("check", () => {
+	it("syncs a few emails, refreshes parcels and returns the message", async () => {
+		expect(await actions.check(event("admin"))).toEqual({ message: "2 new emails." });
+		expect(syncOrders).toHaveBeenCalledWith(expect.objectContaining({ db, env, maxRead: 5 }));
+		expect(refreshParcels).toHaveBeenCalledWith(db, expect.any(Function), "key");
+		expect(syncOrders.mock.invocationCallOrder[0]).toBeLessThan(
+			refreshParcels.mock.invocationCallOrder[0]
+		);
+	});
+
+	it("still refreshes parcels when Gmail fails, and reports the failure", async () => {
+		syncOrders.mockResolvedValue({ ok: false, message: "Gmail needs to be connected again." });
+		expect(await actions.check(event("admin"))).toMatchObject({
+			status: 502,
+			data: { message: "Gmail needs to be connected again." }
+		});
+		expect(refreshParcels).toHaveBeenCalledOnce();
+	});
+});
+
+describe("arrived", () => {
+	it("marks an order delivered once, with the admin's name", async () => {
+		const first = event("admin", { id: "Placed" }) as { locals: App.Locals };
+		const name = first.locals.user!.username.split("@")[0];
+		expect(await actions.arrived(first as never)).toEqual({ orderId: "Placed" });
+		expect(await statuses()).toContainEqual(["Placed", "Delivered", name, 1]);
+
+		for (const id of ["Placed", "Delivered", "nothing", ""]) {
+			expect(await actions.arrived(event("admin", { id }))).toMatchObject({
+				status: 409,
+				data: { orderId: id, message: expect.stringContaining("already") }
+			});
+		}
+		expect(await statuses()).toEqual([
+			["Placed", "Delivered", name, 1],
+			["Delivered", "Delivered", null, 0]
+		]);
+	});
+});

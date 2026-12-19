@@ -32,6 +32,17 @@ export const formatCents = (c: number): string => {
 	return (rounded < 0 ? "-$" : "$") + body;
 };
 
+/** A price that may go below a cent: "$0.1234", otherwise "$13.99". */
+export const formatUnitPrice = (cents: number): string => {
+	const exact = Number((cents / 100).toFixed(6));
+	if (Number.isInteger(Number((exact * 100).toFixed(4)))) return formatCents(cents);
+	return exact.toLocaleString("en-US", {
+		style: "currency",
+		currency: "USD",
+		maximumFractionDigits: 6
+	});
+};
+
 /** Dollars typed by a person to cents, which may be fractional. Null when it is not money. */
 export const parseMoney = (s: string): number | null => {
 	let t = s.replace(/[\s$,]/g, "");
@@ -67,6 +78,17 @@ export const ago = (date: string, now: string): string => {
 	if (n < 14) return `${n} days ago`;
 	if (n < 60) return `${Math.round(n / 7)} weeks ago`;
 	return `${Math.round(n / 30.4)} months ago`;
+};
+
+/** When the mailbox was last looked at: "Gmail checked 12 min ago". */
+export const checkedText = (last: Date | null, now: Date = new Date()): string => {
+	if (!last) return "Gmail not checked yet";
+	const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"} ago`;
+	const minutes = Math.floor((now.getTime() - last.getTime()) / 6e4);
+	if (minutes < 1) return "Gmail checked just now";
+	if (minutes < 60) return `Gmail checked ${minutes} min ago`;
+	if (minutes < 60 * 24) return `Gmail checked ${plural(Math.floor(minutes / 60), "hour")}`;
+	return `Gmail checked ${plural(Math.floor(minutes / (60 * 24)), "day")}`;
 };
 
 const TRACKING: Record<string, string> = {

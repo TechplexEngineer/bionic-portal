@@ -34,4 +34,10 @@ describe("Header authenticated navigation", () => {
 		expect(headerMarkup).toMatch(/href="\/compete"[\s\S]*>Events<\/a/);
 		expect(headerMarkup).not.toMatch(/href="\/attend"/);
 	});
+
+	it("renders Orders for everyone who can use it, not for parents", () => {
+		expect(headerMarkup).toMatch(
+			/\{#if \["user", "mentor", "admin"\]\.includes\(user\.role\)\}[\s\S]*?href="\/orders">Orders<\/a/
+		);
+	});
 });
