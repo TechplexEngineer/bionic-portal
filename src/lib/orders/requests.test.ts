@@ -164,4 +164,50 @@ describe("matchRequests", () => {
 		expect(m.has("marked")).toBe(false);
 		expect(m.get("open")?.got).toBe(1);
 	});
+	it("treats two lines of the same part in one order as one pool", () => {
+		const o: OrderInput = {
+			...order("o1", "2026-12-10", 2),
+			lines: [
+				{ key: "wcps060", name: "60T gear", sku: "WCP-S060", qty: 2 },
+				{ key: "wcps060", name: "other", sku: "WCP-S060", qty: 3 }
+			]
+		};
+		const one = matchRequests([req({ id: "a", part: "WCP-S060", ...wcp, qty: 4 })], [o]).get("a");
+		expect(one).toMatchObject({ got: 4, want: 4 });
+		expect(one?.orders).toHaveLength(1);
+		const two = matchRequests(
+			[
+				req({ id: "a", part: "WCP-S060", ...wcp, qty: 1 }),
+				req({ id: "b", part: "WCP-S060", ...wcp, qty: 4 })
+			],
+			[o]
+		);
+		expect(two.get("a")?.got).toBe(1);
+		expect(two.get("b")?.got).toBe(4);
+		const guess = matchRequests(
+			[req({ id: "g", item: "60T gear", requestedOn: "2026-12-01" })],
+			[o]
+		).get("g");
+		expect(guess?.maybe?.qty).toBe(5);
+		expect(guess?.maybe?.name).toBe("60T gear");
+	});
+	it("serves requests made on the same day in the order given", () => {
+		const o = order("o1", "2026-12-10", 1);
+		const a = req({ id: "a", part: "WCP-S060", ...wcp });
+		const b = req({ id: "b", part: "WCP-S060", ...wcp });
+		expect(matchRequests([a, b], [o]).has("b")).toBe(false);
+		expect(matchRequests([b, a], [o]).has("a")).toBe(false);
+		expect(matchRequests([b, a], [o]).get("b")?.got).toBe(1);
+	});
+	it("may offer a new guess when the confirmed line no longer exists", () => {
+		const r = req({
+			id: "a",
+			item: "neo motors",
+			confirmedLine: "gone:line",
+			requestedOn: "2026-12-10"
+		});
+		const m = matchRequests([r], FIXTURE_ORDERS).get("a");
+		expect(m?.got).toBe(0);
+		expect(m?.maybe?.orderId).toBe("o3");
+	});
 });

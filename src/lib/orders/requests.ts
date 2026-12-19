@@ -36,7 +36,8 @@ const byDate = (a: string | null, b: string | null) =>
  * Give each ordered line to the oldest matching requests first. A part number and vendor match (or a
  * line an admin confirmed) counts by itself; a match on wording alone is only a suggestion. Requests
  * marked ordered by hand take nothing, a rejected line never matches that request again, and an
- * order dated before the request, or with no date, does not count.
+ * order dated before the request, or with no date, does not count. Requests made on the same day are
+ * served in the order they were passed in.
  */
 export const matchRequests = (
 	requests: RequestInput[],
@@ -44,7 +45,19 @@ export const matchRequests = (
 ): Map<string, RequestMatch> => {
 	const out = new Map<string, RequestMatch>();
 	const left = new Map<string, number>();
-	const sortedOrders = [...orders].sort((a, b) => byDate(a.date, b.date));
+	// Lines of one order with the same key are one line: quantities add up, the first line names it.
+	const sortedOrders = orders
+		.map((o) => {
+			const merged = new Map<string, OrderInput["lines"][number]>();
+			for (const l of o.lines) {
+				const k = lineKey(o.id, l);
+				const have = merged.get(k);
+				if (have) have.qty += l.qty;
+				else merged.set(k, { ...l });
+			}
+			return { ...o, lines: [...merged.values()] };
+		})
+		.sort((a, b) => byDate(a.date, b.date));
 	const wanted = requests
 		.filter((q) => q.markedBy === null)
 		.sort((a, b) => byDate(a.requestedOn, b.requestedOn));

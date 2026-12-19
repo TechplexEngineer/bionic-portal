@@ -11,7 +11,7 @@ describe("checkTotal", () => {
 			shippingCents: 500,
 			taxCents: 300,
 			discountCents: 1000,
-			totalCents: 9 * 0 + 2840 + 6840 - 1000 + 500 + 300
+			totalCents: 9480
 		});
 		expect(r).toEqual({ sum: 9480, total: 9480, matches: true });
 	});
