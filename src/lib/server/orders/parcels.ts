@@ -47,7 +47,7 @@ export const guard = (db: DbInstance, order: { id: string; version: number }): S
 		.where(eq(orders.id, order.id));
 
 /** Takes this email off an order, and deletes the order when no other email is linked to it. */
-export const unlink = (db: DbInstance, emailId: string, orderId: string): Statement[] => [
+const unlink = (db: DbInstance, emailId: string, orderId: string): Statement[] => [
 	db
 		.delete(orderEmailLinks)
 		.where(and(eq(orderEmailLinks.emailId, emailId), eq(orderEmailLinks.orderId, orderId))),
@@ -88,6 +88,21 @@ const deleteParcels = (db: DbInstance, parcels: Parcel[]): Statement[] =>
 		db.delete(orderParcels).where(inArray(orderParcels.id, ids))
 	);
 
+/** Parcels on an order that only this email named: `mine` is every tracking number it named. */
+const soleParcels = (order: OrderWithParts, mine: Set<string>, others: { tracking: Set<string> }) =>
+	order.parcels.filter((p) => mine.has(p.trackingKey) && !others.tracking.has(p.trackingKey));
+
+/** Takes this email, and the parcels only it named, off an order it was used for. */
+export async function planLeave(
+	db: DbInstance,
+	order: OrderWithParts,
+	emailId: string,
+	mine: Set<string>
+): Promise<Statement[]> {
+	const others = await otherEmails(db, order.id, emailId);
+	return [...deleteParcels(db, soleParcels(order, mine, others)), ...unlink(db, emailId, order.id)];
+}
+
 /**
  * Moves this email from one order to another, with its parcels and what is known about them. When
  * no other email is on the old order everything moves and the order goes away; otherwise only the
@@ -108,9 +123,7 @@ export async function planMove(
 	const { emailId, from, orderId, current, named, mine } = input;
 	const others = await otherEmails(db, from.id, emailId);
 	const emptied = others.count === 0;
-	const leaving = from.parcels.filter(
-		(p) => emptied || (mine.has(p.trackingKey) && !others.tracking.has(p.trackingKey))
-	);
+	const leaving = emptied ? from.parcels : soleParcels(from, mine, others);
 	// A corrected tracking number takes the place of the one this email brought earlier.
 	const moving = leaving.filter(
 		(p) =>
@@ -143,12 +156,7 @@ export async function staleParcels(
 	stillNamed: Set<string>
 ): Promise<{ stale: Parcel[]; statements: Statement[] }> {
 	const others = await otherEmails(db, order.id, emailId);
-	const stale = order.parcels.filter(
-		(p) =>
-			before.has(p.trackingKey) &&
-			!stillNamed.has(p.trackingKey) &&
-			!others.tracking.has(p.trackingKey)
-	);
+	const stale = soleParcels(order, before, others).filter((p) => !stillNamed.has(p.trackingKey));
 	return { stale, statements: deleteParcels(db, stale) };
 }
 

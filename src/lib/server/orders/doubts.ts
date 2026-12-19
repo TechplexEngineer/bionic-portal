@@ -1,5 +1,5 @@
 import type { DbInstance } from "$lib/server/db";
-import { changedKinds, compareReading } from "$lib/orders/compare";
+import { changedKinds, compareReading, type OrderSnapshot } from "$lib/orders/compare";
 import { formatCents } from "$lib/orders/format";
 import { orderKey } from "$lib/orders/text";
 import { checkTotal } from "$lib/orders/totals";
@@ -65,6 +65,17 @@ export const NO_ORDER = review(
 	"No matching order"
 );
 
+/** Held when an email says something else than the order (or an earlier reading of it) does. */
+export function disagreement(known: OrderSnapshot, reading: Reading, vendor: string): Doubt | null {
+	const changes = compareReading(known, reading);
+	if (!changes.length) return null;
+	const number = cleanNumber(known.orderNumber ?? "");
+	return review(
+		`This email disagrees with what we already have for ${number ? `order ${number}` : "this order"}. The order stays as it is until you choose.`,
+		`${orderName(number, vendor)}: ${listed(changedKinds(changes))} changed`
+	);
+}
+
 /** Why an admin should look before these readings are used, or null when they can be applied. */
 export async function findDoubt(db: DbInstance, readings: Reading[]): Promise<Doubt | null> {
 	const earlier: Reading[] = [];
@@ -83,14 +94,8 @@ export async function findDoubt(db: DbInstance, readings: Reading[]): Promise<Do
 			(r) => key && r.type === "order" && orderKey(r.vendor, r.orderNumber) === key
 		);
 		for (const known of [...(order ? [order] : []), ...twins]) {
-			const changes = compareReading(known, reading);
-			if (!changes.length) continue;
-			const number = cleanNumber(known.orderNumber ?? "");
-			const name = orderName(number, order?.vendor.name ?? reading.vendor.trim());
-			return review(
-				`This email disagrees with what we already have for ${number ? `order ${number}` : "this order"}. The order stays as it is until you choose.`,
-				`${name}: ${listed(changedKinds(changes))} changed`
-			);
+			const doubt = disagreement(known, reading, order?.vendor.name ?? reading.vendor.trim());
+			if (doubt) return doubt;
 		}
 		earlier.push(reading);
 	}

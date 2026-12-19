@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, ne } from "drizzle-orm";
 import * as table from "$lib/server/db/schema";
 import type { DbInstance } from "$lib/server/db";
 import type { Reading, ReadingItem } from "$lib/orders/types";
@@ -217,9 +217,8 @@ describe("filling", () => {
 		]);
 		const { did } = await apply([
 			confirmation({
-				orderDate: "2020-01-01",
-				items: [NEO, { ...FLEX, qty: 9 }],
-				shippingCents: 700,
+				orderDate: null,
+				shippingCents: null,
 				taxCents: 100
 			})
 		]);
@@ -309,7 +308,7 @@ describe("replacing", () => {
 		expect(await findDoubt(db, [confirmation()])).toMatchObject({
 			result: "Order S-1015: quantity and total changed"
 		});
-		await apply([confirmation()]);
+		expect((await apply([confirmation()])).doubt).toBeDefined();
 		expect(await onlyOrder()).toMatchObject({ totalCents: 27000, items: [{ qty: 2 }, { qty: 1 }] });
 	});
 
@@ -448,6 +447,32 @@ describe("replacing", () => {
 		await apply(none, "replace", email);
 		expect(await allOrders()).toEqual([]);
 		expect(await db.select().from(table.orderItems)).toEqual([]);
+	});
+
+	it("takes the parcels only this email named off an order others support", async () => {
+		const none = [{ ...blank, type: "none" as const }];
+		await apply([confirmation({ parcels: [FEDEX] })]);
+		const { email } = await apply([shipping({ parcels: [UPS, FEDEX] })]);
+		await apply(none, "replace", email);
+		const order = await onlyOrder();
+		expect(order.parcels.map((p) => p.carrier)).toEqual(["FedEx"]);
+		expect(order).toMatchObject({ status: "Shipped", totalCents: 36000 });
+		expect(await links()).toHaveLength(1);
+	});
+
+	it("leaves every parcel when an email that was only kept is unlinked", async () => {
+		await apply([confirmation()]);
+		const { orderIds } = await apply([shipping()]);
+		const wrong = confirmation({ totalCents: 1, parcels: [UPS] });
+		const email = await addEmail([wrong]);
+		await keepOrder(db, email.id, [wrong]);
+		// Nobody else names the parcel, as when a person added it.
+		await db
+			.update(table.orderEmails)
+			.set({ readings: [] })
+			.where(ne(table.orderEmails.id, email.id));
+		await apply([{ ...blank, type: "none" }], "replace", email);
+		expect((await loadOrder(db, orderIds[0]))?.parcels).toHaveLength(1);
 	});
 
 	it("drops an order the admin removed from the email", async () => {
@@ -823,6 +848,22 @@ describe("correcting an order other emails share", () => {
 });
 
 describe("two emails at the same moment", () => {
+	it("returns a doubt when an email applied just before this one disagrees", async () => {
+		const other = confirmation({ items: [NEO, { ...FLEX, qty: 1 }], totalCents: 27000 });
+		expect(await findDoubt(db, [other])).toBeNull();
+		await apply([confirmation()]);
+		const before = await onlyOrder();
+		const fine = confirmation({ orderNumber: "S-2" });
+		const done = await apply([other, fine]);
+		expect(done).toMatchObject({
+			result: "Order S-1015: quantity and total changed",
+			doubt: { status: "Needs review", result: "Order S-1015: quantity and total changed" }
+		});
+		expect(done.orderIds).toEqual([(await orderNumbered("S-2")).id]);
+		expect(await orderNumbered("S-1015")).toEqual(before);
+		expect(await links()).toHaveLength(2);
+	});
+
 	it("adds the items of an order without items once", async () => {
 		await apply([shipping()]);
 		const [a, b] = [await addEmail(), await addEmail()];

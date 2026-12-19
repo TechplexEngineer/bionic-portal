@@ -14,16 +14,16 @@ import { compactKey, orderKey } from "$lib/orders/text";
 import { checkTotal } from "$lib/orders/totals";
 import type { OrderStatus, Reading } from "$lib/orders/types";
 import { inChunks, runBatch } from "./batch";
-import { findDoubt, needsOrder, NO_ORDER, type Doubt } from "./doubts";
+import { disagreement, findDoubt, needsOrder, NO_ORDER, type Doubt } from "./doubts";
 import {
 	guard,
 	nextVersion,
 	otherEmails,
 	parcelKeys,
+	planLeave,
 	planMove,
 	planParcels,
-	staleParcels,
-	unlink
+	staleParcels
 } from "./parcels";
 import {
 	findOrCreateVendor,
@@ -57,7 +57,7 @@ export type Applied = {
 	did: string[];
 	result: string;
 	orderIds: string[];
-	/** Set when an order changed meanwhile and now disagrees; that reading was not used. */
+	/** Set when a reading disagrees with its order as it is now; that reading was not used. */
 	doubt?: Doubt;
 	/** Set when an admin's save needs `confirmed: true`. */
 	conflicts?: Conflict[];
@@ -299,6 +299,11 @@ async function writeOrder(ctx: Context, plan: Plan): Promise<Written> {
 	const target = await resolveTarget(ctx, plan);
 	const { order, from } = target;
 	if (!order && ctx.mode === "fill" && needsOrder(reading)) return { doubt: NO_ORDER };
+	if (order && ctx.mode === "fill") {
+		// Another email may have been applied since the caller looked for doubts.
+		const doubt = disagreement(order, reading, order.vendor.name);
+		if (doubt) return { doubt };
+	}
 	if (needsConfirming(ctx, target)) return { conflict: asConflict(target) };
 
 	// One order entered in two parts: the second part adds to the first instead of replacing it.
@@ -572,21 +577,21 @@ const writeReading = (ctx: Context, plans: Plan[], index: number): Promise<Writt
 		if (attempt === 1) return writeOrder(ctx, plans[index]);
 		ctx.linked = await loadLinked(ctx.db, ctx.email.id);
 		const again = await planReadings(ctx.db, ctx.readings, ctx.linked, ctx.mode);
-		if (ctx.mode === "fill") {
-			const doubt = await findDoubt(ctx.db, [ctx.readings[index]]);
-			if (doubt) return { doubt };
-		}
 		return writeOrder(ctx, again[index]);
 	});
 
 /** Takes the email off orders its readings no longer lead to. */
 async function leaveOthers(ctx: Context, stay: Set<string>): Promise<void> {
 	const { db, email } = ctx;
-	for (const { order } of await loadLinked(db, email.id)) {
+	const mine = new Set(ctx.stored.flatMap(parcelKeys));
+	for (const { order, applied } of await loadLinked(db, email.id)) {
 		if (stay.has(order.id)) continue;
 		await retrying(async () => {
 			const fresh = await loadOrder(db, order.id);
-			if (fresh) await runBatch(db, [guard(db, fresh), ...unlink(db, email.id, order.id)]);
+			if (!fresh) return;
+			// An email that was only kept brought nothing.
+			const leave = await planLeave(db, fresh, email.id, applied ? mine : new Set());
+			await runBatch(db, [guard(db, fresh), ...leave]);
 		});
 	}
 }
