@@ -1,9 +1,10 @@
-import { asc, desc, eq, inArray, like } from "drizzle-orm";
+import { asc, desc, eq, inArray, sql } from "drizzle-orm";
 import type { DbInstance } from "$lib/server/db";
 import { orderItems, orderParcels, orders, orderVendors } from "$lib/server/db/schema";
 import { compactKey, orderKey, vendorKey } from "$lib/orders/text";
 import type { Reading } from "$lib/orders/types";
 import { inChunks } from "./batch";
+import { matchVendorByAddress } from "./vendorMatch";
 
 export type Vendor = typeof orderVendors.$inferSelect;
 export type OrderWithParts = typeof orders.$inferSelect & {
@@ -12,7 +13,7 @@ export type OrderWithParts = typeof orders.$inferSelect & {
 	parcels: (typeof orderParcels.$inferSelect)[];
 };
 
-const UNKNOWN_VENDOR = "Unknown vendor";
+export const UNKNOWN_VENDOR = "Unknown vendor";
 
 /** Mailboxes, shops and carriers that send for many vendors, so they can't identify one. */
 const SHARED_DOMAINS = [
@@ -48,6 +49,14 @@ const isShared = (domain: string) =>
 
 export const vendorNameKey = (name: string): string => vendorKey(name) || name.trim().toLowerCase();
 
+const CARRIERS = new Set(
+	["UPS", "FedEx", "USPS", "DHL", "OnTrac", "LaserShip", "Amazon Logistics"].map(vendorKey)
+);
+
+/** The vendor a reading names, or "" when it names none or only the carrier. */
+export const vendorOf = (reading: Pick<Reading, "vendor">): string =>
+	CARRIERS.has(vendorKey(reading.vendor)) ? "" : reading.vendor.trim();
+
 /** The vendor with this name, created when new. A blank name is kept as "Unknown vendor". */
 export async function findOrCreateVendor(
 	db: DbInstance,
@@ -62,13 +71,18 @@ export async function findOrCreateVendor(
 
 	const [existing] = await find();
 	if (existing) return existing;
-	const domain = (senderDomain ?? "").trim().toLowerCase();
+	let domain = (senderDomain ?? "").trim().toLowerCase();
+	if (!given || isShared(domain)) domain = "";
+	if (domain) {
+		const vendors = await db.select({ emailSources: orderVendors.emailSources }).from(orderVendors);
+		if (matchVendorByAddress(`orders@${domain}`, vendors)) domain = "";
+	}
 	await db
 		.insert(orderVendors)
 		.values({
 			name: shown,
 			nameKey,
-			emailSources: given && !isShared(domain) ? domain : "",
+			emailSources: domain,
 			createdAt: new Date()
 		})
 		.onConflictDoNothing();
@@ -109,15 +123,16 @@ export async function findOrderByKey(db: DbInstance, key: string): Promise<Order
 /** The order a reading is about: by vendor and number, else by one of its tracking numbers. */
 export async function findOrder(db: DbInstance, reading: Reading): Promise<OrderWithParts | null> {
 	const number = compactKey(reading.orderNumber);
-	if (number && reading.vendor.trim()) {
-		const found = await findOrderByKey(db, orderKey(reading.vendor, number)!);
+	const vendor = vendorOf(reading);
+	if (number && vendor) {
+		const found = await findOrderByKey(db, orderKey(vendor, number)!);
 		if (found) return found;
-	} else if (number) {
-		// No vendor, such as a carrier's own email: the number will do when only one order has it.
+	} else if (number && reading.type === "shipping") {
+		// A carrier's own email: the number will do when only one order has it.
 		const rows = await db
 			.select({ id: orders.id })
 			.from(orders)
-			.where(like(orders.orderKey, `%/${number}`))
+			.where(eq(sql`substr(${orders.orderKey}, instr(${orders.orderKey}, '/') + 1)`, number))
 			.limit(2);
 		if (rows.length === 1) return loadOrder(db, rows[0].id);
 	}

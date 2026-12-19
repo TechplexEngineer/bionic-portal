@@ -91,6 +91,16 @@ describe("findOrder", () => {
 		expect(await findOrder(db, reading({ orderNumber: "S-2", parcels: [parcel] }))).toBeNull();
 	});
 
+	it("finds by a long number, for shipping updates only", async () => {
+		const db = createTestDb();
+		const number = "9".repeat(80);
+		const id = await addOrder(db, number, `andymark/${number}`);
+		const update = reading({ vendor: "", orderNumber: number });
+		expect((await findOrder(db, update))?.id).toBe(id);
+		expect((await findOrder(db, { ...update, vendor: "FedEx" }))?.id).toBe(id);
+		expect(await findOrder(db, { ...update, type: "order" })).toBeNull();
+	});
+
 	it("finds by number alone when the vendor is blank and only one order fits", async () => {
 		const db = createTestDb();
 		const id = await addOrder(db, "S-1", "andymark/s1");

@@ -23,6 +23,7 @@ CREATE TABLE `orders` (
 	`tax_cents` integer,
 	`discount_cents` integer,
 	`total_cents` integer,
+	`version` integer DEFAULT 0 NOT NULL,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
 	FOREIGN KEY (`vendor_id`) REFERENCES `order_vendors`(`id`) ON UPDATE no action ON DELETE no action

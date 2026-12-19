@@ -592,6 +592,7 @@ export const orders = sqliteTable(
 		taxCents: integer("tax_cents"),
 		discountCents: integer("discount_cents"),
 		totalCents: integer("total_cents"),
+		version: integer("version").notNull().default(0), // goes up with every write from an email
 		createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
 		updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull()
 	},

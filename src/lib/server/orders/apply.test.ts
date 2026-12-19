@@ -93,6 +93,34 @@ const onlyOrder = async () => {
 	expect(found).toHaveLength(1);
 	return found[0];
 };
+/** D1's all-or-nothing `batch` on the test database; `before` runs just ahead of the first one. */
+const withBatch = (before?: () => Promise<unknown>): DbInstance => {
+	const { $client } = db as unknown as { $client: { exec: (sql: string) => void } };
+	let interrupt = before;
+	const batch = async (statements: PromiseLike<unknown>[]) => {
+		const first = interrupt;
+		interrupt = undefined;
+		await first?.();
+		$client.exec("BEGIN");
+		try {
+			for (const statement of statements) await statement;
+			$client.exec("COMMIT");
+		} catch (error) {
+			$client.exec("ROLLBACK");
+			throw error;
+		}
+	};
+	return new Proxy(db, {
+		get(target, prop) {
+			if (prop === "batch") return batch;
+			const value = Reflect.get(target, prop);
+			return typeof value === "function" ? value.bind(target) : value;
+		}
+	});
+};
+const orderNumbered = async (number: string) =>
+	(await allOrders()).find((o) => o.orderNumber === number)!;
+const vendors = () => db.select().from(table.orderVendors);
 const links = () => db.select().from(table.orderEmailLinks);
 
 describe("filling", () => {
@@ -118,7 +146,7 @@ describe("filling", () => {
 		expect(second.did).toEqual(["Nothing new"]);
 		expect(second.result).toBe("Order S-1015: nothing new");
 		expect(second.orderIds).toEqual(first.orderIds);
-		expect(await onlyOrder()).toEqual(before);
+		expect(await onlyOrder()).toEqual({ ...before, version: before.version + 1 });
 		expect((await links()).map((l) => [l.did, l.applied])).toEqual([
 			["Created the order with 2 items", true],
 			["Nothing new", true]
@@ -239,28 +267,9 @@ describe("filling", () => {
 	});
 
 	it("merges when another email creates the order at the same moment", async () => {
-		const email = await addEmail();
-		const other = await addEmail();
-		let raced = false;
-		const racing = new Proxy(db, {
-			get(target, prop) {
-				const value = Reflect.get(target, prop);
-				if (prop !== "batch" && typeof value !== "function") return value;
-				if (prop !== "insert") return value?.bind?.(target);
-				return (into: unknown) => {
-					if (into !== table.orders || raced) return target.insert(into as typeof table.orders);
-					raced = true;
-					return {
-						values: async (row: typeof table.orders.$inferInsert) => {
-							await applyReadings(target, other, [shipping()], "fill");
-							await target.insert(table.orders).values(row);
-						}
-					};
-				};
-			}
-		});
+		const [email, other] = [await addEmail(), await addEmail()];
+		const racing = withBatch(() => applyReadings(db, other, [shipping()], "fill"));
 		const done = await applyReadings(racing, email, [confirmation()], "fill");
-		expect(raced).toBe(true);
 		expect(done.did).toContain("Added 2 items");
 		const order = await onlyOrder();
 		expect(order.parcels).toHaveLength(1);
@@ -476,7 +485,7 @@ describe("keepOrder", () => {
 			result: "Order S-1015: kept as it was",
 			orderIds: [before.id]
 		});
-		expect(await onlyOrder()).toEqual(before);
+		expect(await onlyOrder()).toEqual({ ...before, version: before.version + 1 });
 		expect((await links()).find((l) => l.emailId === email.id)).toMatchObject({
 			did: "Kept the order as it was",
 			applied: false
@@ -599,4 +608,289 @@ describe("findDoubt", () => {
 			(await doubt(confirmation(), confirmation({ items: [NEO], totalCents: 18000 })))?.result
 		).toBe("Order S-1015: items and total changed");
 	});
+});
+
+describe("carriers are not vendors", () => {
+	const ONTRAC = { carrier: "OnTrac", trackingNumber: "D100" };
+
+	it("keeps the vendor when an admin adds a parcel to a carrier's email", async () => {
+		await apply([confirmation({ parcels: [UPS] })]);
+		const notice = shipping({ vendor: "UPS", orderNumber: "" });
+		expect(await findDoubt(db, [notice])).toBeNull();
+		const { email } = await apply([notice]);
+		await apply([{ ...notice, parcels: [UPS, ONTRAC] }], "replace", email);
+		const order = await onlyOrder();
+		expect(order).toMatchObject({
+			vendor: { name: "REV Robotics" },
+			orderKey: "revrobotics/s1015"
+		});
+		expect(order.parcels).toHaveLength(2);
+		await apply([{ ...notice, vendor: "FedEx" }], "replace", email);
+		expect((await onlyOrder()).vendor.name).toBe("REV Robotics");
+		expect(await vendors()).toHaveLength(1);
+	});
+
+	it("changes the vendor of an order found by tracking only when the admin changed the field", async () => {
+		const email = await addEmail();
+		await apply([confirmation({ vendor: "REV", orderNumber: "", parcels: [UPS] })], "fill", email);
+		const notice = shipping({ vendor: "Shipper Co", orderNumber: "" });
+		// The only applied email is the second one, so a changed vendor is a rename.
+		await db.delete(table.orderEmailLinks);
+		const { email: second } = await apply([notice]);
+		await apply([notice], "replace", second);
+		expect((await onlyOrder()).vendor.name).toBe("REV");
+		await apply([{ ...notice, vendor: "AndyMark" }], "replace", second);
+		expect((await onlyOrder()).vendor.name).toBe("AndyMark");
+	});
+
+	it("finds a carrier's order by number when exactly one order has it", async () => {
+		await apply([confirmation()]);
+		const notice = shipping({ vendor: "FedEx", parcels: [FEDEX] });
+		expect(await findDoubt(db, [notice])).toBeNull();
+		expect(await findDoubt(db, [{ ...notice, vendor: "" }])).toBeNull();
+		expect((await apply([notice])).result).toBe("Order S-1015: added FedEx tracking number");
+		await apply([shipping({ vendor: "", parcels: [UPS] })], "replace");
+		expect((await onlyOrder()).parcels).toHaveLength(2);
+	});
+
+	it("holds a carrier's email when no order, or more than one, has the number", async () => {
+		const notice = shipping({ vendor: "UPS" });
+		const held = { result: "No matching order" };
+		expect(await findDoubt(db, [notice])).toMatchObject(held);
+		expect(await apply([notice])).toMatchObject({ did: [], orderIds: [], doubt: held });
+		expect(await allOrders()).toEqual([]);
+		await apply([confirmation()]);
+		await apply([confirmation({ vendor: "AndyMark" })]);
+		expect(await findDoubt(db, [notice])).toMatchObject(held);
+	});
+
+	it("never makes a carrier the vendor of a new order", async () => {
+		expect(await findDoubt(db, [confirmation({ vendor: "UPS" })])).toMatchObject({
+			result: "No vendor found"
+		});
+		await apply([shipping({ vendor: "UPS" })], "replace");
+		expect((await onlyOrder()).vendor.name).toBe("Unknown vendor");
+	});
+
+	it("keeps two shops with the same order number apart", async () => {
+		await apply([confirmation({ orderNumber: "1001" })]);
+		await apply([shipping({ vendor: "AndyMark", orderNumber: "1001" })]);
+		expect(await allOrders()).toHaveLength(2);
+	});
+});
+
+describe("delivered parcels", () => {
+	const delivered = (patch: Partial<Reading> = {}) => shipping({ delivered: true, ...patch });
+	const statuses = async () => {
+		const order = await onlyOrder();
+		return [order.status, ...order.parcels.map((p) => p.status).sort()];
+	};
+
+	it("waits for every parcel", async () => {
+		await apply([confirmation({ parcels: [UPS, FEDEX] })]);
+		const first = await apply([delivered()]);
+		expect(first.did).toEqual(["Marked the UPS parcel delivered"]);
+		expect(first.result).toBe("Order S-1015: marked UPS parcel delivered");
+		expect(await statuses()).toEqual(["Shipped", "delivered", "unknown"]);
+		expect((await apply([delivered({ parcels: [FEDEX] })])).did).toEqual([
+			"Marked the order delivered"
+		]);
+		expect(await statuses()).toEqual(["Delivered", "delivered", "delivered"]);
+	});
+
+	it("means the only parcel when it names none, and nothing when there are two", async () => {
+		await apply([confirmation({ parcels: [UPS] })]);
+		await apply([delivered({ parcels: [] })]);
+		expect(await statuses()).toEqual(["Delivered", "delivered"]);
+
+		await apply([confirmation({ orderNumber: "S-2", parcels: [UPS, FEDEX] })]);
+		expect((await apply([delivered({ orderNumber: "S-2", parcels: [] })])).did).toEqual([
+			"Nothing new"
+		]);
+		expect((await orderNumbered("S-2")).status).toBe("Shipped");
+	});
+
+	it("creates a delivered order with a delivered parcel", async () => {
+		await apply([delivered()]);
+		expect(await statuses()).toEqual(["Delivered", "delivered"]);
+	});
+
+	it("does not call a merged order delivered while one of its parcels is on the way", async () => {
+		await apply([confirmation({ parcels: [FEDEX] })]);
+		const { email } = await apply([delivered({ orderNumber: "S-9" })]);
+		await apply([delivered()], "replace", email);
+		expect(await statuses()).toEqual(["Shipped", "delivered", "unknown"]);
+	});
+});
+
+describe("an order the admin has not seen", () => {
+	const typed = confirmation({ items: [{ ...NEO, qty: 5 }], totalCents: 45000 });
+
+	it("returns the conflicts and writes nothing until confirmed", async () => {
+		const { orderIds } = await apply([confirmation()]);
+		const email = await addEmail([{ ...typed, orderNumber: "S-101S" }]);
+		const before = [await allOrders(), await links(), await vendors()];
+		const fresh = confirmation({ orderNumber: "S-7", vendor: "AndyMark" });
+		const done = await applyReadings(db, email, [fresh, typed], "replace");
+		expect(done).toMatchObject({ did: [], orderIds: [] });
+		expect(done.conflicts).toEqual([
+			{
+				orderId: orderIds[0],
+				orderNumber: "S-1015",
+				changes: [
+					{ field: `Quantity of ${NEO.name}`, now: "2", next: "5" },
+					{ field: FLEX.name, now: "2", next: "Not in this email" },
+					{ field: "Receipt total", now: "$360.00", next: "$450.00" }
+				]
+			}
+		]);
+		expect([await allOrders(), await links(), await vendors()]).toEqual(before);
+
+		const sure = await applyReadings(db, email, [typed], "replace", { confirmed: true });
+		expect(sure.conflicts).toBeUndefined();
+		expect((await onlyOrder()).totalCents).toBe(45000);
+	});
+
+	it("fills as usual when nothing differs", async () => {
+		await apply([confirmation({ totalCents: null })]);
+		const same = confirmation({ items: [{ ...NEO, name: "neo vortex motor" }, FLEX] });
+		const { did } = await apply([same], "replace", await addEmail([{ ...same, vendor: "REW" }]));
+		expect(did).toEqual(["Added the receipt total"]);
+		expect((await onlyOrder()).items[0].name).toBe(NEO.name);
+	});
+
+	it("asks nothing when the stored reading already led to the order", async () => {
+		await apply([confirmation()]);
+		const done = await apply([typed], "replace", await addEmail([typed]));
+		expect(done.conflicts).toBeUndefined();
+		expect((await onlyOrder()).totalCents).toBe(45000);
+	});
+});
+
+describe("correcting an order other emails share", () => {
+	it("moves only this email and its own parcels to a new order", async () => {
+		const first = await apply([confirmation({ parcels: [FEDEX] })]);
+		const { email } = await apply([shipping({ parcels: [UPS, FEDEX] })]);
+		const moved = await apply(
+			[shipping({ orderNumber: "S-3", parcels: [UPS, FEDEX] })],
+			"replace",
+			email
+		);
+		expect(moved.result).toMatch(/^New order S-3/);
+		const old = await orderNumbered("S-1015");
+		expect(old).toMatchObject({ id: first.orderIds[0], totalCents: 36000 });
+		expect(old.parcels.map((p) => p.carrier)).toEqual(["FedEx"]);
+		expect((await orderNumbered("S-3")).parcels).toHaveLength(2);
+		expect((await links()).map((l) => l.orderId).sort()).toEqual(
+			[old.id, moved.orderIds[0]].sort()
+		);
+	});
+
+	it("does the same for a corrected vendor", async () => {
+		await apply([confirmation()]);
+		const { email } = await apply([shipping()]);
+		await apply([shipping({ vendor: "AndyMark" })], "replace", email);
+		expect((await allOrders()).map((o) => [o.vendor.name, o.parcels.length]).sort()).toEqual([
+			["AndyMark", 1],
+			["REV Robotics", 0]
+		]);
+	});
+
+	it("takes a mistyped tracking number off the old order", async () => {
+		await apply([confirmation()]);
+		const { email } = await apply([shipping({ parcels: [{ ...UPS, trackingNumber: "1ZBAD" }] })]);
+		await apply([shipping({ orderNumber: "S-3" })], "replace", email);
+		expect((await orderNumbered("S-1015")).parcels).toEqual([]);
+		expect((await orderNumbered("S-3")).parcels.map((p) => p.trackingNumber)).toEqual([
+			UPS.trackingNumber
+		]);
+	});
+
+	it("still renames when the only other email was kept, not applied", async () => {
+		const { email, orderIds } = await apply([confirmation()]);
+		const wrong = confirmation({ totalCents: 1 });
+		await keepOrder(db, (await addEmail([wrong])).id, [wrong]);
+		const renamed = await apply([confirmation({ orderNumber: "S-3" })], "replace", email);
+		expect(renamed.orderIds).toEqual(orderIds);
+		expect((await onlyOrder()).orderNumber).toBe("S-3");
+	});
+
+	it("does not give a corrected vendor the sender another vendor already has", async () => {
+		const { email } = await apply([confirmation({ vendor: "REV Robotcs" })]);
+		await apply([confirmation()], "replace", email);
+		expect((await onlyOrder()).vendor).toMatchObject({ name: "REV Robotics", emailSources: "" });
+	});
+});
+
+describe("two emails at the same moment", () => {
+	it("adds the items of an order without items once", async () => {
+		await apply([shipping()]);
+		const [a, b] = [await addEmail(), await addEmail()];
+		const racing = withBatch(() => applyReadings(db, a, [confirmation()], "fill"));
+		const done = await applyReadings(racing, b, [confirmation()], "fill");
+		expect(done.did).toEqual(["Nothing new"]);
+		expect((await onlyOrder()).items).toHaveLength(2);
+		expect(await links()).toHaveLength(3);
+	});
+
+	it("returns a doubt when the order created first disagrees", async () => {
+		const [a, b] = [await addEmail(), await addEmail()];
+		const other = confirmation({ items: [NEO, { ...FLEX, qty: 1 }], totalCents: 27000 });
+		const racing = withBatch(() => applyReadings(db, a, [confirmation()], "fill"));
+		const done = await applyReadings(racing, b, [other], "fill");
+		expect(done).toMatchObject({
+			did: [],
+			orderIds: [],
+			result: "Order S-1015: quantity and total changed",
+			doubt: { status: "Needs review" }
+		});
+		expect((await onlyOrder()).totalCents).toBe(36000);
+		expect(await links()).toHaveLength(1);
+	});
+
+	it("keeps an order that gains an email while its only other email leaves", async () => {
+		const { email } = await apply([confirmation()]);
+		const late = await addEmail();
+		const racing = withBatch(() => applyReadings(db, late, [shipping()], "fill"));
+		await applyReadings(racing, email, [confirmation({ orderNumber: "S-3" })], "replace");
+		expect((await allOrders()).map((o) => [o.orderNumber, o.parcels.length])).toEqual([
+			["S-1015", 1],
+			["S-3", 0]
+		]);
+	});
+
+	it("gives up with the error when the order never holds still", async () => {
+		const { email } = await apply([shipping()]);
+		const busy = new Proxy(db, {
+			get(target, prop) {
+				if (prop === "batch") {
+					return () =>
+						Promise.reject(new Error("D1_ERROR: NOT NULL constraint failed: orders.version"));
+				}
+				const value = Reflect.get(target, prop);
+				return typeof value === "function" ? value.bind(target) : value;
+			}
+		});
+		await expect(applyReadings(busy, email, [confirmation()], "fill")).rejects.toThrow("version");
+		expect((await onlyOrder()).items).toEqual([]);
+	});
+});
+
+it("repoints part requests when a merge deletes their order", async () => {
+	const { orderIds } = await apply([confirmation()]);
+	const { email, orderIds: wrongIds } = await apply([confirmation({ orderNumber: "S-1O15" })]);
+	const [old, kept] = [wrongIds[0], orderIds[0]];
+	await db.insert(table.partRequests).values({
+		item: "Motor",
+		qty: 1,
+		requestedByName: "Sam",
+		createdAt: now,
+		confirmedLine: `${old}:revs652`,
+		rejectedLines: [`${old}:revs159`, "other:x"]
+	});
+	await applyReadings(withBatch(), email, [confirmation()], "replace");
+	await onlyOrder();
+	expect(await db.select().from(table.partRequests)).toMatchObject([
+		{ confirmedLine: `${kept}:revs652`, rejectedLines: [`${kept}:revs159`, "other:x"] }
+	]);
 });

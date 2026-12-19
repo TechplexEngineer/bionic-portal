@@ -1,0 +1,229 @@
+import { and, eq, inArray, ne, notExists, sql } from "drizzle-orm";
+import type { DbInstance } from "$lib/server/db";
+import {
+	orderEmailLinks,
+	orderEmails,
+	orderParcels,
+	orders,
+	partRequests
+} from "$lib/server/db/schema";
+import { compactKey } from "$lib/orders/text";
+import type { Reading } from "$lib/orders/types";
+import { inChunks } from "./batch";
+import type { OrderWithParts } from "./store";
+
+type Statement = PromiseLike<unknown>;
+type Parcel = OrderWithParts["parcels"][number];
+
+export const parcelKeys = (reading: Reading) =>
+	reading.parcels.map((p) => compactKey(p.trackingNumber)).filter(Boolean);
+
+/** Other emails on this order, and the tracking numbers they brought. */
+export async function otherEmails(db: DbInstance, orderId: string, emailId: string) {
+	const rows = await db
+		.select({ readings: orderEmails.readings, applied: orderEmailLinks.applied })
+		.from(orderEmailLinks)
+		.innerJoin(orderEmails, eq(orderEmailLinks.emailId, orderEmails.id))
+		.where(and(eq(orderEmailLinks.orderId, orderId), ne(orderEmailLinks.emailId, emailId)));
+	const applied = rows.filter((r) => r.applied);
+	return {
+		count: rows.length,
+		applied: applied.length,
+		tracking: new Set(applied.flatMap((r) => r.readings.flatMap(parcelKeys)))
+	};
+}
+
+/**
+ * Makes the whole batch fail when the order changed since it was loaded: the column can't be null.
+ * Goes first in every batch that writes to an order.
+ */
+export const nextVersion = (loaded: number) =>
+	sql`case when ${orders.version} = ${loaded} then ${orders.version} + 1 else null end`;
+
+export const guard = (db: DbInstance, order: { id: string; version: number }): Statement =>
+	db
+		.update(orders)
+		.set({ version: nextVersion(order.version) })
+		.where(eq(orders.id, order.id));
+
+/** Takes this email off an order, and deletes the order when no other email is linked to it. */
+export const unlink = (db: DbInstance, emailId: string, orderId: string): Statement[] => [
+	db
+		.delete(orderEmailLinks)
+		.where(and(eq(orderEmailLinks.emailId, emailId), eq(orderEmailLinks.orderId, orderId))),
+	db
+		.delete(orders)
+		.where(
+			and(
+				eq(orders.id, orderId),
+				notExists(
+					db
+						.select({ emailId: orderEmailLinks.emailId })
+						.from(orderEmailLinks)
+						.where(eq(orderEmailLinks.orderId, orderId))
+				)
+			)
+		)
+];
+
+/** Part requests matched by hand to a line of a deleted order follow it to the order it became. */
+const repointRequests = (db: DbInstance, from: string, to: string): Statement[] => {
+	const [old, next] = [`${from}:`, `${to}:`];
+	const isGone = notExists(db.select({ id: orders.id }).from(orders).where(eq(orders.id, from)));
+	const { confirmedLine, rejectedLines } = partRequests;
+	return [
+		db
+			.update(partRequests)
+			.set({ confirmedLine: sql`${next} || substr(${confirmedLine}, ${old.length + 1})` })
+			.where(and(isGone, sql`substr(${confirmedLine}, 1, ${old.length}) = ${old}`)),
+		db
+			.update(partRequests)
+			.set({ rejectedLines: sql`replace(${rejectedLines}, ${`"${old}`}, ${`"${next}`})` })
+			.where(and(isGone, sql`instr(${rejectedLines}, ${`"${old}`}) > 0`))
+	];
+};
+
+const deleteParcels = (db: DbInstance, parcels: Parcel[]): Statement[] =>
+	inChunks(parcels.map((p) => p.id)).map((ids) =>
+		db.delete(orderParcels).where(inArray(orderParcels.id, ids))
+	);
+
+/**
+ * Moves this email from one order to another, with its parcels and what is known about them. When
+ * no other email is on the old order everything moves and the order goes away; otherwise only the
+ * parcels this email alone named leave it.
+ */
+export async function planMove(
+	db: DbInstance,
+	input: {
+		emailId: string;
+		from: OrderWithParts;
+		orderId: string;
+		current: Parcel[];
+		/** Tracking numbers this email names now, and all it ever named. */
+		named: Set<string>;
+		mine: Set<string>;
+	}
+): Promise<{ moving: Parcel[]; emptied: boolean; statements: Statement[] }> {
+	const { emailId, from, orderId, current, named, mine } = input;
+	const others = await otherEmails(db, from.id, emailId);
+	const emptied = others.count === 0;
+	const leaving = from.parcels.filter(
+		(p) => emptied || (mine.has(p.trackingKey) && !others.tracking.has(p.trackingKey))
+	);
+	// A corrected tracking number takes the place of the one this email brought earlier.
+	const moving = leaving.filter(
+		(p) =>
+			!current.some((q) => q.trackingKey === p.trackingKey) &&
+			(!named.size || named.has(p.trackingKey) || !mine.has(p.trackingKey))
+	);
+	return {
+		moving,
+		emptied,
+		statements: [
+			...inChunks(moving.map((p) => p.id)).map((ids) =>
+				db.update(orderParcels).set({ orderId }).where(inArray(orderParcels.id, ids))
+			),
+			...deleteParcels(
+				db,
+				leaving.filter((p) => !moving.includes(p))
+			),
+			...unlink(db, emailId, from.id),
+			...repointRequests(db, from.id, orderId)
+		]
+	};
+}
+
+/** Parcels this email brought earlier, no longer names, and no other email names. */
+export async function staleParcels(
+	db: DbInstance,
+	order: OrderWithParts,
+	emailId: string,
+	before: Set<string>,
+	stillNamed: Set<string>
+): Promise<{ stale: Parcel[]; statements: Statement[] }> {
+	const others = await otherEmails(db, order.id, emailId);
+	const stale = order.parcels.filter(
+		(p) =>
+			before.has(p.trackingKey) &&
+			!stillNamed.has(p.trackingKey) &&
+			!others.tracking.has(p.trackingKey)
+	);
+	return { stale, statements: deleteParcels(db, stale) };
+}
+
+/** Adds the reading's parcels to the ones the order keeps, and marks the delivered ones. */
+export function planParcels(
+	db: DbInstance,
+	input: { orderId: string; kept: Parcel[]; reading: Reading; replace: boolean; now: Date }
+) {
+	const { orderId, kept, reading, replace, now } = input;
+	const statements: Statement[] = [];
+	const rows = kept.map((p) => ({ ...p, isNew: false }) as Partial<Parcel> & Row);
+	type Row = { trackingKey: string; carrier: string; status: string; isNew: boolean };
+	let carrierAdded = false;
+	let carrierChanged = false;
+
+	for (const parcel of reading.parcels) {
+		const trackingKey = compactKey(parcel.trackingNumber);
+		if (!trackingKey) continue;
+		const carrier = parcel.carrier.trim();
+		const known = rows.find((p) => p.trackingKey === trackingKey);
+		if (!known) {
+			const trackingNumber = parcel.trackingNumber.trim();
+			rows.push({ trackingKey, trackingNumber, carrier, status: "unknown", isNew: true });
+		} else if (!known.isNew && carrier && carrier !== known.carrier) {
+			if (known.carrier && !replace) continue;
+			if (known.carrier) carrierChanged = true;
+			else carrierAdded = true;
+			known.carrier = carrier;
+			statements.push(
+				db.update(orderParcels).set({ carrier }).where(eq(orderParcels.id, known.id!))
+			);
+		}
+	}
+
+	// A delivered email speaks for the parcels it names, or for the only one there is.
+	const named = new Set(parcelKeys(reading));
+	const marked = rows.filter(
+		(p) =>
+			reading.delivered &&
+			p.status !== "delivered" &&
+			(named.size ? named.has(p.trackingKey) : rows.length === 1)
+	);
+	for (const p of marked) p.status = "delivered";
+	for (const ids of inChunks(marked.filter((p) => !p.isNew).map((p) => p.id!))) {
+		statements.push(
+			db.update(orderParcels).set({ status: "delivered" }).where(inArray(orderParcels.id, ids))
+		);
+	}
+	for (const chunk of inChunks(
+		rows.filter((p) => p.isNew),
+		6
+	)) {
+		statements.push(
+			db
+				.insert(orderParcels)
+				.values(
+					chunk.map(({ trackingKey, trackingNumber, carrier, status }) => ({
+						orderId,
+						trackingKey,
+						trackingNumber: trackingNumber!,
+						carrier,
+						status,
+						createdAt: now
+					}))
+				)
+				.onConflictDoNothing()
+		);
+	}
+	return {
+		statements,
+		rows,
+		marked,
+		carrierAdded,
+		carrierChanged,
+		/** True with no parcels at all: then only the email can say. */
+		allDelivered: rows.every((p) => p.status === "delivered")
+	};
+}
