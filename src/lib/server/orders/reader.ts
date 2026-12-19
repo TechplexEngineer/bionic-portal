@@ -1,0 +1,231 @@
+import { z } from "zod/v4";
+import { parseMoney } from "$lib/orders/format";
+import type { Reading, ReadingItem } from "$lib/orders/types";
+import { buildMessages, READING_SCHEMA, type PromptInput } from "./prompt";
+
+export const MODELS = [
+	"@cf/google/gemma-4-26b-a4b-it",
+	"@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+] as const;
+
+/** The parts of the Workers AI binding used here, so tests can pass a fake. */
+export type ReaderAi = {
+	run(model: string, input: any): Promise<any>;
+	toMarkdown(input: { name: string; blob: Blob }): Promise<{
+		format: string;
+		data?: string;
+		error?: string;
+	}>;
+};
+
+export type ReadResult =
+	| { ok: true; readings: Reading[] }
+	| { ok: false; kind: "unreadable" | "temporary"; message: string };
+
+/** The text of a PDF, or null when it has no real text (an error, or only headings and metadata). */
+export const pdfToText = async (
+	ai: Pick<ReaderAi, "toMarkdown">,
+	file: { name: string; bytes: Uint8Array | ArrayBuffer }
+): Promise<string | null> => {
+	const blob = new Blob([file.bytes as BlobPart], { type: "application/pdf" });
+	const result = await ai.toMarkdown({ name: file.name, blob });
+	if (!result || result.format === "error" || typeof result.data !== "string") return null;
+	let inMetadata = false;
+	const kept: string[] = [];
+	for (const line of result.data.split(/\r?\n/)) {
+		const heading = line.match(/^\s*#{1,6}\s*(.*)$/);
+		if (heading) {
+			inMetadata = /metadata/i.test(heading[1]);
+			continue;
+		}
+		if (!inMetadata && line.trim()) kept.push(line.trim());
+	}
+	const text = kept.join("\n");
+	return /[\p{L}\p{N}]/u.test(text) ? result.data.trim() : null;
+};
+
+const loose = z
+	.union([z.string(), z.number(), z.null()])
+	.optional()
+	.transform((v) => (v == null ? "" : String(v)));
+
+const answerSchema = z.object({
+	orders: z.array(
+		z.object({
+			kind: z.enum(["order", "shipping"]),
+			vendor: loose,
+			order_number: loose,
+			order_date: loose,
+			items: z
+				.array(
+					z.object({
+						name: loose,
+						sku: loose,
+						quantity: loose,
+						unit_price: loose,
+						unclear: loose
+					})
+				)
+				.optional()
+				.default([]),
+			shipping: loose,
+			tax: loose,
+			discount: loose,
+			total: loose,
+			parcels: z
+				.array(z.object({ carrier: loose, tracking_number: loose }))
+				.optional()
+				.default([]),
+			delivered: z.boolean().optional().default(false)
+		})
+	)
+});
+
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+const validDate = (y: number, m: number, d: number): string | null => {
+	if (y < 2000 || y > 2100 || m < 1 || m > 12 || d < 1) return null;
+	const dt = new Date(Date.UTC(y, m - 1, d));
+	if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null;
+	return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+};
+
+/** A printed date to YYYY-MM-DD. Null when it has no year or is not a real day. */
+const toDate = (s: string): string | null => {
+	const t = s.trim();
+	let m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:$|[T\s])/);
+	if (m) return validDate(+m[1], +m[2], +m[3]);
+	m = t.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+	if (m) return validDate(+m[3], +m[1], +m[2]);
+	m = t.match(/^(?:[A-Za-z]+,?\s+)?([A-Za-z]{3,})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})/);
+	if (m) return validDate(+m[3], MONTHS.indexOf(m[1].slice(0, 3).toLowerCase()) + 1, +m[2]);
+	m = t.match(/^(?:[A-Za-z]+,?\s+)?(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3,})\.?,?\s+(\d{4})/);
+	if (m) return validDate(+m[3], MONTHS.indexOf(m[2].slice(0, 3).toLowerCase()) + 1, +m[1]);
+	return null;
+};
+
+const toQty = (s: string): number | null => {
+	const t = s.trim().replace(/,/g, "");
+	if (!/^\d+$/.test(t)) return null;
+	const n = Number(t);
+	return Number.isSafeInteger(n) && n > 0 ? n : null;
+};
+
+const money = (s: string): number | null => (s.trim() ? parseMoney(s) : null);
+
+const toReadings = (answer: z.infer<typeof answerSchema>): Reading[] => {
+	const readings: Reading[] = [];
+	for (const o of answer.orders) {
+		const items: ReadingItem[] = [];
+		for (const i of o.items) {
+			const item = {
+				name: i.name.trim().slice(0, 300),
+				sku: i.sku.trim().slice(0, 100),
+				qty: toQty(i.quantity),
+				unitCents: money(i.unit_price),
+				flag: i.unclear.trim()
+			};
+			if (item.name || item.sku) items.push(item);
+		}
+		const parcels = o.parcels
+			.map((p) => ({
+				carrier: p.carrier.trim().slice(0, 100),
+				trackingNumber: p.tracking_number.trim().slice(0, 100)
+			}))
+			.filter((p) => p.trackingNumber);
+		const discount = money(o.discount);
+		const reading: Reading = {
+			type: o.kind,
+			vendor: o.vendor.trim().slice(0, 100),
+			orderNumber: o.order_number.trim().slice(0, 100),
+			orderDate: toDate(o.order_date),
+			items,
+			shippingCents: money(o.shipping),
+			taxCents: money(o.tax),
+			discountCents: discount == null ? null : Math.abs(discount),
+			totalCents: money(o.total),
+			parcels,
+			delivered: o.delivered
+		};
+		const empty =
+			!reading.orderNumber &&
+			!items.length &&
+			!parcels.length &&
+			reading.totalCents == null &&
+			!reading.vendor;
+		if (!empty) readings.push(reading);
+	}
+	return readings.length ? readings : [noneReading()];
+};
+
+const noneReading = (): Reading => ({
+	type: "none",
+	vendor: "",
+	orderNumber: "",
+	orderDate: null,
+	items: [],
+	shippingCents: null,
+	taxCents: null,
+	discountCents: null,
+	totalCents: null,
+	parcels: [],
+	delivered: false
+});
+
+const parseJsonText = (s: string): unknown => {
+	const t = s.trim();
+	const fence = t.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+	const inner = fence ? fence[1] : t;
+	try {
+		return JSON.parse(inner);
+	} catch {
+		const a = inner.indexOf("{");
+		const b = inner.lastIndexOf("}");
+		if (a < 0 || b <= a) return undefined;
+		try {
+			return JSON.parse(inner.slice(a, b + 1));
+		} catch {
+			return undefined;
+		}
+	}
+};
+
+/** The model's answer from any of the reply shapes, as parsed JSON (or undefined). */
+const extractPayload = (reply: any): unknown => {
+	const raw = reply?.response ?? reply?.choices?.[0]?.message?.content;
+	if (typeof raw === "string") return parseJsonText(raw);
+	return raw ?? undefined;
+};
+
+const JSON_MODE = /JSON Mode couldn't be met/i;
+
+export const readEmail = async (
+	ai: Pick<ReaderAi, "run">,
+	input: PromptInput,
+	options: { model?: string } = {}
+): Promise<ReadResult> => {
+	const models = [...new Set([options.model || MODELS[0], MODELS[1]])];
+	const messages = buildMessages(input);
+	let threw: string | null = null;
+	for (const model of models) {
+		let reply: unknown;
+		try {
+			reply = await ai.run(model, {
+				messages,
+				response_format: { type: "json_schema", json_schema: READING_SCHEMA },
+				max_tokens: 4096,
+				temperature: 0
+			});
+		} catch (e) {
+			const message = e instanceof Error ? e.message : String(e);
+			if (!JSON_MODE.test(message)) threw = message;
+			continue;
+		}
+		const parsed = answerSchema.safeParse(extractPayload(reply));
+		if (parsed.success) return { ok: true, readings: toReadings(parsed.data) };
+	}
+	// A thrown quota, network or timeout error is worth another try on a later sync.
+	return threw
+		? { ok: false, kind: "temporary", message: `The AI could not be reached: ${threw}` }
+		: { ok: false, kind: "unreadable", message: "The AI's answer could not be used." };
+};
