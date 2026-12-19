@@ -1,0 +1,285 @@
+import { and, asc, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { checkTotal } from "$lib/orders/totals";
+import { compareReading, type OrderSnapshot } from "$lib/orders/compare";
+import { formatCents, localDate, shortDate } from "$lib/orders/format";
+import { compactKey } from "$lib/orders/text";
+import type { Reading } from "$lib/orders/types";
+import type { DbInstance } from "$lib/server/db";
+import { orderEmailAttachments, orderEmails, orderVendors } from "$lib/server/db/schema";
+import { inChunks } from "./batch";
+import { readEmail, type ReaderAi } from "./reader";
+import { parseSources } from "./vendorMatch";
+
+export const MAX_INSTRUCTIONS = 2000;
+export const SOURCES_MESSAGE = "Enter addresses or domains separated by commas.";
+export const QUOTA_MESSAGE = "The AI has reached its usage limit. Try again later.";
+
+/** Thrown by a trial when the AI says its usage limit is reached; the rest are not tried. */
+export class QuotaReached extends Error {
+	constructor() {
+		super(QUOTA_MESSAGE);
+	}
+}
+export const NEVER_READ = "Couldn’t be read this time";
+/** Same window as sync.ts: a claim older than this is abandoned. */
+const CLAIM_MS = 10 * 60_000;
+const TRIAL_EMAILS = 5;
+
+export type VendorRow = {
+	id: string;
+	name: string;
+	emailSources: string;
+	instructions: string;
+	changedBy: string | null;
+	changedAt: Date | null;
+	/** Emails held for review or unreadable that no person has handled. */
+	waiting: number;
+};
+
+const WAITING = ["Needs review", "Couldn’t read"];
+
+export async function loadVendors(db: DbInstance): Promise<VendorRow[]> {
+	const [vendors, counts] = await Promise.all([
+		db
+			.select()
+			.from(orderVendors)
+			.orderBy(asc(sql`lower(${orderVendors.name})`)),
+		db
+			.select({ vendorId: orderEmails.vendorId, n: sql<number>`count(*)` })
+			.from(orderEmails)
+			.where(and(inArray(orderEmails.status, WAITING), isNull(orderEmails.reviewedBy)))
+			.groupBy(orderEmails.vendorId)
+	]);
+	const waiting = new Map(counts.map((c) => [c.vendorId, Number(c.n)]));
+	return vendors.map((v) => ({
+		id: v.id,
+		name: v.name,
+		emailSources: v.emailSources,
+		instructions: v.instructions,
+		changedBy: v.changedBy,
+		changedAt: v.changedAt,
+		waiting: waiting.get(v.id) ?? 0
+	}));
+}
+
+/** "Alex Chen, Nov 2", or "" when nobody has changed them. */
+export const changedLine = (
+	v: Pick<VendorRow, "changedBy" | "changedAt">,
+	today: string
+): string =>
+	v.changedBy
+		? v.changedAt
+			? `${v.changedBy}, ${shortDate(localDate(v.changedAt), today)}`
+			: v.changedBy
+		: "";
+
+const ADDRESS = /^[^\s@,;<>"']+@[^\s@,;<>"']+\.[^\s@,;<>"'.]+$/;
+const DOMAIN = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9-]*[a-z0-9]$/;
+
+export type SaveResult =
+	| { ok: true; name: string; emailSources: string; waiting: number }
+	| { ok: false; status: number; message: string };
+
+const failed = (status: number, message: string): SaveResult => ({ ok: false, status, message });
+
+export async function saveVendor(
+	db: DbInstance,
+	input: { id: string; emailSources: string; instructions: string; by: string },
+	now = new Date()
+): Promise<SaveResult> {
+	const instructions = input.instructions.trim();
+	if (instructions.length > MAX_INSTRUCTIONS) {
+		return failed(
+			400,
+			`Instructions can be up to ${MAX_INSTRUCTIONS} characters. These are ${instructions.length}.`
+		);
+	}
+	const sources = [...new Set(parseSources(input.emailSources))];
+	if (sources.some((s) => !(s.includes("@") ? ADDRESS : DOMAIN).test(s))) {
+		return failed(400, SOURCES_MESSAGE);
+	}
+	const vendors = await db
+		.select({
+			id: orderVendors.id,
+			name: orderVendors.name,
+			emailSources: orderVendors.emailSources
+		})
+		.from(orderVendors);
+	const vendor = vendors.find((v) => v.id === input.id);
+	if (!vendor) return failed(404, "This vendor no longer exists. Reload to see the list.");
+	for (const source of sources) {
+		const other = vendors.find(
+			(v) => v.id !== vendor.id && parseSources(v.emailSources).includes(source)
+		);
+		if (other) return failed(400, `${source} is already used by ${other.name}.`);
+	}
+
+	const emailSources = sources.join(", ");
+	const saved = await db
+		.update(orderVendors)
+		.set({ emailSources, instructions, changedBy: input.by, changedAt: now })
+		.where(eq(orderVendors.id, vendor.id))
+		.returning({ id: orderVendors.id });
+	if (!saved.length) return failed(404, "This vendor no longer exists. Reload to see the list.");
+
+	// Done and reviewed emails stay. One being read right now is not touched.
+	const back = await db
+		.update(orderEmails)
+		.set({
+			status: "New",
+			attempts: 0,
+			claimedAt: null,
+			version: sql`${orderEmails.version} + 1`
+		})
+		.where(
+			and(
+				eq(orderEmails.vendorId, vendor.id),
+				inArray(orderEmails.status, WAITING),
+				isNull(orderEmails.reviewedBy),
+				or(
+					isNull(orderEmails.claimedAt),
+					lt(orderEmails.claimedAt, new Date(now.getTime() - CLAIM_MS))
+				)
+			)
+		)
+		.returning({ id: orderEmails.id });
+	return { ok: true, name: vendor.name, emailSources, waiting: back.length };
+}
+
+/** The notice shown after a save. */
+export const savedNotice = (name: string, waiting: number): string =>
+	`Saved for ${name}. ` +
+	(waiting
+		? `New emails and the ${waiting} waiting for review will be read this way.`
+		: "New emails will be read this way.");
+
+export type TrialResult = {
+	emailId: string;
+	subject: string;
+	day: string;
+	state: "changed" | "same" | "failed";
+	changes: { field: string; before: string; after: string }[];
+};
+
+export type TrialDeps = {
+	db: DbInstance;
+	env: { AI: Pick<ReaderAi, "run">; ORDERS_AI_MODEL?: string };
+	now?: () => Date;
+};
+
+const totalCheck = (r: Reading): string => {
+	const { sum, total, matches } = checkTotal(r);
+	if (total === null) return "No total to check";
+	return matches
+		? `Adds up to ${formatCents(sum)}`
+		: `Off by ${formatCents(Math.abs(sum - total))}`;
+};
+
+const snapshot = (r: Reading): OrderSnapshot => ({
+	orderNumber: r.orderNumber,
+	orderDate: r.orderDate,
+	shippingCents: r.shippingCents,
+	taxCents: r.taxCents,
+	discountCents: r.discountCents,
+	totalCents: r.totalCents,
+	items: r.items.map((i) => ({ name: i.name, sku: i.sku, qty: i.qty, unitCents: i.unitCents }))
+});
+
+/** Pairs each new reading with the stored one for the same order number, else the same position. */
+const compareReadings = (before: Reading[], after: Reading[]) => {
+	const changes: TrialResult["changes"] = [];
+	const used = new Set<number>();
+	const many = after.filter((r) => r.type !== "none").length > 1;
+	after.forEach((next, i) => {
+		if (next.type === "none") return;
+		let at = before.findIndex(
+			(b, j) =>
+				!used.has(j) &&
+				next.orderNumber &&
+				compactKey(b.orderNumber) === compactKey(next.orderNumber)
+		);
+		if (at < 0 && before[i] && !used.has(i) && !before[i].orderNumber) at = i;
+		if (at < 0 || before[at].type === "none") return;
+		used.add(at);
+		const old = before[at];
+		const prefix = many && next.orderNumber ? `${next.orderNumber}: ` : "";
+		for (const c of compareReading(snapshot(old), next)) {
+			changes.push({ field: prefix + c.field, before: c.now, after: c.next });
+		}
+		if (next.type === "order" && old.type === "order") {
+			const [was, now] = [totalCheck(old), totalCheck(next)];
+			if (was !== now) changes.push({ field: `${prefix}Total check`, before: was, after: now });
+		}
+	});
+	return changes;
+};
+
+/** Reads the vendor's 5 newest emails with the given instructions and compares. Stores nothing. */
+export async function tryInstructions(
+	deps: TrialDeps,
+	input: { id: string; instructions: string }
+): Promise<TrialResult[]> {
+	const { db, env } = deps;
+	const today = localDate(deps.now?.() ?? new Date());
+	const hasText = sql`(${orderEmails.bodyText} <> '' or exists (select 1 from ${orderEmailAttachments} where ${orderEmailAttachments.emailId} = ${orderEmails.id} and ${orderEmailAttachments.contentType} = 'application/pdf' and coalesce(${orderEmailAttachments.text}, '') <> ''))`;
+	const emails = await db
+		.select()
+		.from(orderEmails)
+		.where(and(eq(orderEmails.vendorId, input.id), hasText))
+		.orderBy(desc(orderEmails.receivedAt))
+		.limit(TRIAL_EMAILS);
+	if (!emails.length) return [];
+
+	const texts = new Map<string, { filename: string; text: string }[]>();
+	for (const ids of inChunks(emails.map((e) => e.id))) {
+		const rows = await db
+			.select()
+			.from(orderEmailAttachments)
+			.where(
+				and(
+					inArray(orderEmailAttachments.emailId, ids),
+					eq(orderEmailAttachments.contentType, "application/pdf")
+				)
+			);
+		for (const a of rows) {
+			if (!a.text) continue;
+			texts.set(a.emailId, [
+				...(texts.get(a.emailId) ?? []),
+				{ filename: a.filename, text: a.text }
+			]);
+		}
+	}
+
+	const results: TrialResult[] = [];
+	for (const email of emails) {
+		const base = {
+			emailId: email.id,
+			subject: email.subject,
+			day: shortDate(localDate(email.receivedAt), today)
+		};
+		let answer: Awaited<ReturnType<typeof readEmail>>;
+		try {
+			answer = await readEmail(
+				env.AI,
+				{
+					subject: email.subject,
+					from: email.fromAddress,
+					body: email.bodyText,
+					attachments: texts.get(email.id) ?? [],
+					instructions: input.instructions
+				},
+				{ model: env.ORDERS_AI_MODEL }
+			);
+		} catch {
+			answer = { ok: false, kind: "temporary", message: "" };
+		}
+		if (!answer.ok && answer.kind === "quota") throw new QuotaReached();
+		if (!answer.ok) {
+			results.push({ ...base, state: "failed", changes: [] });
+			continue;
+		}
+		const changes = compareReadings(email.readings, answer.readings);
+		results.push({ ...base, state: changes.length ? "changed" : "same", changes });
+	}
+	return results;
+}

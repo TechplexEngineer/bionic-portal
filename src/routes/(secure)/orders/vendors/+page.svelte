@@ -1,0 +1,244 @@
+<script lang="ts">
+	import { untrack } from "svelte";
+	import { enhance } from "$app/forms";
+	import { goto } from "$app/navigation";
+	import type { SubmitFunction } from "@sveltejs/kit";
+	import type { TrialResult } from "$lib/server/orders/vendors";
+	import type { PageProps } from "./$types";
+
+	let { data }: PageProps = $props();
+
+	const cur = $derived(data.vendors.find((v) => v.id === data.currentId) ?? null);
+
+	let from = $state("");
+	let text = $state("");
+	let notice = $state("");
+	let message = $state("");
+	let tried = $state<TrialResult[] | null>(null);
+	let busy = $state(false);
+
+	// A different vendor starts from what is saved; edits and results belong to one vendor.
+	let shownId: string | null = null;
+	$effect.pre(() => {
+		const c = cur;
+		if (c && c.id !== shownId) {
+			shownId = c.id;
+			untrack(() => {
+				from = c.from;
+				text = c.text;
+				notice = message = "";
+				tried = null;
+			});
+		}
+	});
+
+	const unchanged = $derived(!!cur && text.trim() === cur.text && from.trim() === cur.from);
+	const changed = $derived((tried ?? []).filter((r) => r.state === "changed").length);
+	const triedLine = $derived(
+		`Tried on ${tried?.length ?? 0}${tried?.length === 1 ? " email: " : " emails: "}${changed ? `${changed} would change` : "no changes"}`
+	);
+	const statusOf = (s: TrialResult["state"]) =>
+		s === "changed"
+			? (["text-bg-info", "Would change"] as const)
+			: s === "same"
+				? (["text-bg-secondary", "No change"] as const)
+				: (["text-bg-warning", "Couldn’t be read this time"] as const);
+
+	const edited = () => {
+		notice = message = "";
+		tried = null;
+	};
+	const open = (id: string) => goto(`?id=${encodeURIComponent(id)}`, { noScroll: true });
+
+	const submit: SubmitFunction = ({ action, cancel }) => {
+		if (busy) return cancel();
+		busy = true;
+		notice = message = "";
+		tried = null;
+		const trying = action.search === "?/try";
+		return async ({ result, update }) => {
+			if (result.type === "success") {
+				const d = result.data as {
+					notice?: string;
+					from?: string;
+					tried?: { results: TrialResult[] };
+				};
+				if (d.notice) notice = d.notice;
+				if (d.from !== undefined) from = d.from;
+				if (d.tried) tried = d.tried.results;
+			} else if (result.type === "failure") {
+				message = (result.data as { message?: string })?.message ?? "That didn’t work. Try again.";
+			} else if (result.type === "error") {
+				message = result.error?.message ?? "That didn’t work. Try again.";
+			}
+			// Keep what was typed; only a save changes what the list shows.
+			if (!trying && result.type === "success") await update({ reset: false });
+			busy = false;
+		};
+	};
+</script>
+
+<svelte:head><title>Vendor instructions</title></svelte:head>
+
+<main class="container-lg py-4">
+	<div role="status">
+		{#if notice}
+			<div class="alert alert-success">{notice}</div>
+		{/if}
+	</div>
+	{#if message}
+		<div class="alert alert-warning" role="alert">{message}</div>
+	{/if}
+	{#if !data.vendors.length}
+		<p class="text-body-secondary">
+			No vendors yet. They appear here after the first order email is read.
+		</p>
+	{:else if cur}
+		<div class="row g-4">
+			<div class="col-lg-4">
+				<section class="card">
+					<h2 class="card-header brand-type h5 mb-0 py-3">Vendors</h2>
+					<div class="list-group list-group-flush">
+						{#each data.vendors as v (v.id)}
+							<button
+								type="button"
+								class={[
+									"list-group-item list-group-item-action py-3",
+									v.id === cur.id && "bg-primary-subtle"
+								]}
+								onclick={() => open(v.id)}
+								aria-pressed={v.id === cur.id}
+							>
+								<span class="d-flex align-items-center justify-content-between gap-2"
+									><span class="fw-semibold">{v.name}</span>{#if v.waiting}<span
+											class="badge text-bg-warning">{v.waiting} to review</span
+										>{/if}</span
+								>
+								<span class="d-block text-body-secondary"
+									>{v.text ? "Has instructions" : "No instructions"}</span
+								>
+							</button>
+						{/each}
+					</div>
+				</section>
+			</div>
+
+			<div class="col-lg-8">
+				<section class="card">
+					<h2 class="card-header brand-type h5 mb-0 py-3">{cur.name}</h2>
+					<div class="card-body">
+						{#if !data.isAdmin}
+							<dl class="mb-0">
+								<dt>Emails come from</dt>
+								<dd class="mb-3">{cur.from || "None yet."}</dd>
+								<dt>Instructions for reading these emails</dt>
+								<dd class="mb-3">{cur.text || "None yet."}</dd>
+							</dl>
+							<p class="text-body-secondary mb-0">
+								{cur.by ? `Last changed by ${cur.by}. ` : ""}Only admins can change instructions.
+							</p>
+						{:else}
+							<form method="POST" use:enhance={submit}>
+								<input type="hidden" name="id" value={cur.id} />
+								<div class="mb-3">
+									<label class="form-label fw-semibold" for="v-from">Emails come from</label>
+									<input
+										id="v-from"
+										name="from"
+										type="text"
+										class="form-control"
+										bind:value={from}
+										oninput={edited}
+										aria-describedby="v-from-help"
+									/>
+									<div id="v-from-help" class="form-text">
+										Separate several addresses or domains with commas.
+									</div>
+								</div>
+								<div class="mb-3">
+									<label class="form-label fw-semibold" for="v-text"
+										>Instructions for reading these emails</label
+									>
+									<textarea
+										id="v-text"
+										name="text"
+										rows="5"
+										class="form-control"
+										bind:value={text}
+										oninput={edited}
+										aria-describedby="v-text-help"
+									></textarea>
+									<div id="v-text-help" class="form-text">
+										Explain it the way you would to a new teammate, like where to find the order
+										number or what the quantity counts.
+									</div>
+								</div>
+								<div class="d-flex flex-wrap align-items-center gap-2">
+									<button
+										type="submit"
+										formaction="?/save"
+										class="btn btn-primary"
+										disabled={unchanged || busy}>Save</button
+									>
+									<button
+										type="submit"
+										formaction="?/try"
+										class="btn btn-outline-primary"
+										disabled={busy}>{busy ? "Trying…" : "Try on past emails"}</button
+									>
+									<span class="text-body-secondary ms-sm-2"
+										>{cur.by ? `Last changed by ${cur.by}` : ""}</span
+									>
+								</div>
+							</form>
+
+							{#if tried}
+								<div class="border-top mt-4 pt-4">
+									<h3 class="h6" role="status">{triedLine}</h3>
+									<p class="text-body-secondary">This is a trial run. No orders have changed.</p>
+									<div class="list-group">
+										{#each tried as r (r.emailId)}
+											{@const [badge, label] = statusOf(r.state)}
+											<div class="list-group-item py-3">
+												<div
+													class="d-flex flex-wrap align-items-center justify-content-between gap-2"
+												>
+													<span
+														><span class="fw-semibold">{r.subject}</span><span
+															class="text-body-secondary">, {r.day}</span
+														></span
+													><span class={["badge", badge]}>{label}</span>
+												</div>
+												{#if r.changes.length}
+													<table class="table align-middle mt-3 mb-0" style="width: 100%">
+														<thead
+															><tr
+																><th scope="col" style="width: 40%">Detail</th><th
+																	scope="col"
+																	style="width: 30%">Read before</th
+																><th scope="col" style="width: 30%">Read now</th></tr
+															></thead
+														>
+														<tbody>
+															{#each r.changes as c (c.field)}
+																<tr
+																	><th scope="row" class="fw-normal">{c.field}</th><td
+																		>{c.before}</td
+																	><td class="fw-semibold">{c.after}</td></tr
+																>
+															{/each}
+														</tbody>
+													</table>
+												{/if}
+											</div>
+										{/each}
+									</div>
+								</div>
+							{/if}
+						{/if}
+					</div>
+				</section>
+			</div>
+		</div>
+	{/if}
+</main>
