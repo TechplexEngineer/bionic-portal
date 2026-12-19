@@ -132,3 +132,19 @@ Third-party connections**). Orders already in the portal stay.
 
 `npm run dev` needs no Cloudflare login. The AI only runs at Cloudflare and is turned off there
 (`remoteBindings: false` in `svelte.config.js`), so emails are not read locally.
+
+## Testing with real emails
+
+Saved order emails can be run through the portal without Gmail or the AI. They hold addresses and
+payment details, so keep them in a private folder and never add them to this repository. The folder
+holds `emails/<Vendor>/*.eml` and `answers/<Vendor>/*.json`, where an answer is what the AI should
+read from that email.
+
+```bash
+export ORDER_EMAILS_DIR=<private folder>
+npm run emails:review   # check and correct the answers in a browser, on this computer only
+npm run emails:test     # run every email through the portal
+npm run emails:update   # after changing an answer, store the orders the portal now makes
+```
+
+Without `ORDER_EMAILS_DIR`, the normal test run skips these.

@@ -1,0 +1,643 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Check order emails</title>
+		<link rel="stylesheet" href="/bootstrap.css" />
+		<style>
+			body {
+				height: 100vh;
+				display: grid;
+				grid-template: auto 1fr / 17rem 1fr 1fr;
+			}
+			header {
+				grid-column: 1 / -1;
+			}
+			nav,
+			main,
+			aside {
+				overflow: auto;
+				min-width: 0;
+			}
+			main {
+				display: flex;
+				flex-direction: column;
+			}
+			iframe {
+				flex: 1;
+				width: 100%;
+				border: 0;
+				background: #fff;
+				min-height: 20rem;
+			}
+			pre {
+				white-space: pre-wrap;
+				overflow-wrap: anywhere;
+			}
+			nav button {
+				overflow-wrap: anywhere;
+			}
+			.missing {
+				background: var(--bs-warning-bg-subtle);
+				border-color: var(--bs-warning);
+			}
+			.actions {
+				position: sticky;
+				bottom: -1rem;
+				margin-inline: -1rem;
+				padding: 0.5rem 1rem 1rem;
+			}
+			@media (max-width: 900px) {
+				body {
+					display: block;
+					height: auto;
+				}
+				nav {
+					max-height: 14rem;
+				}
+				iframe {
+					height: 60vh;
+				}
+			}
+		</style>
+	</head>
+	<body>
+		<header class="border-bottom px-3 py-2 d-flex flex-wrap align-items-center gap-3">
+			<h1 class="h5 mb-0">Check order emails</h1>
+			<span id="progress" role="status"></span>
+			<label class="ms-auto"
+				><input type="checkbox" class="form-check-input" id="only" /> Only what needs a look</label
+			>
+		</header>
+		<nav class="border-end p-2" aria-label="Emails"></nav>
+		<main class="border-end"></main>
+		<aside class="p-3"></aside>
+		<script type="module">
+			const $ = (s) => document.querySelector(s);
+			/** An element with properties and children. Text is always set as text, never as HTML. */
+			const el = (tag, props = {}, ...children) => {
+				const node = Object.assign(document.createElement(tag), props);
+				node.append(...children.filter((c) => c !== null && c !== undefined && c !== false));
+				return node;
+			};
+			const get = async (path) => (await fetch(path)).json();
+			const post = async (path, body) => {
+				const reply = await fetch(path, {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify(body)
+				});
+				if (!reply.ok) throw new Error((await reply.json()).error);
+			};
+			const flat = (s) =>
+				s
+					.normalize("NFKC")
+					.replace(/[\u00ad\u034f\u200b-\u200f\u2066-\u2069\ufeff]/g, "")
+					.replace(/\s+/g, " ")
+					.toLowerCase();
+			const dollars = (c) =>
+				c === null
+					? ""
+					: (c / 100).toLocaleString("en-US", {
+							style: "currency",
+							currency: "USD",
+							maximumFractionDigits: 4
+						});
+
+			let vendors = [];
+			let current = null; // { id } or { vendor }
+			let dirty = false;
+
+			const steps = () =>
+				vendors.flatMap((v) => [
+					...v.emails.map((e) => ({
+						key: { id: e.id },
+						label: e.name,
+						checked: e.checked,
+						doubts: e.doubts.length
+					})),
+					{
+						key: { vendor: v.vendor },
+						label: "Final orders",
+						checked: v.result?.checked ?? false,
+						doubts: v.result?.stale ? 1 : 0
+					}
+				]);
+			const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+			const shown = (s) =>
+				!$("#only").checked || (!s.checked && s.doubts > 0) || same(s.key, current);
+
+			function drawList() {
+				const all = steps();
+				$("#progress").textContent =
+					`${all.filter((s) => s.checked).length} of ${all.length} checked`;
+				let n = 0;
+				$("nav").replaceChildren(
+					...vendors.map((v) => {
+						const own = all.slice(n, (n += v.emails.length + 1)).filter(shown);
+						if (!own.length) return "";
+						return el(
+							"div",
+							{ className: "mb-3" },
+							el("h2", { className: "h6 mb-1" }, v.vendor),
+							el(
+								"div",
+								{ className: "list-group" },
+								...own.map((s) => {
+									const isCurrent = same(s.key, current);
+									const b = el(
+										"button",
+										{
+											className:
+												"list-group-item list-group-item-action small py-1" +
+												(isCurrent ? " active" : ""),
+											onclick: () => open(s.key)
+										},
+										s.label,
+										" ",
+										s.checked
+											? el("span", { className: "badge text-bg-success" }, "Checked")
+											: s.doubts
+												? el("span", { className: "badge text-bg-warning" }, "Look closely")
+												: null
+									);
+									if (isCurrent) b.setAttribute("aria-current", "true");
+									return b;
+								})
+							)
+						);
+					})
+				);
+			}
+
+			async function open(key) {
+				if (dirty && !same(key, current)) {
+					note("Save or undo your changes first.", "warning");
+					return;
+				}
+				dirty = false;
+				current = key;
+				if ("id" in key) await openEmail(key.id);
+				else openResult(vendors.find((v) => v.vendor === key.vendor));
+				drawList();
+				$("nav .active")?.scrollIntoView({ block: "nearest" });
+				$("aside").scrollTop = 0;
+			}
+			async function next() {
+				vendors = await get("/list");
+				const all = steps();
+				const at = all.findIndex((s) => same(s.key, current));
+				const wanted = (s) => !s.checked && (!$("#only").checked || s.doubts > 0);
+				const to = [...all.slice(at + 1), ...all.slice(0, at)].find(wanted);
+				if (to) return open(to.key);
+				drawList();
+				note(
+					$("#only").checked ? "Nothing left that needs a look." : "Everything is checked.",
+					"success"
+				);
+			}
+			const note = (message, kind) => {
+				$("#note")?.remove();
+				const box = el("div", { id: "note", className: `alert alert-${kind} py-2 mb-2` }, message);
+				box.setAttribute("role", "alert");
+				($(".actions") ?? $("aside")).prepend(box);
+			};
+
+			async function openEmail(id) {
+				const email = await get(`/email?id=${id}`);
+				const { answer } = email;
+				const views = [
+					...(email.html
+						? [
+								[
+									"Email",
+									() => {
+										const f = el("iframe", { title: "The email as sent" });
+										f.setAttribute("sandbox", "");
+										f.srcdoc =
+											`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">` +
+											email.html;
+										return f;
+									}
+								]
+							]
+						: []),
+					...email.files.map((name) => [
+						name,
+						() =>
+							el("iframe", { title: name, src: `/file?id=${id}&name=${encodeURIComponent(name)}` })
+					]),
+					[
+						"Text the AI gets",
+						() =>
+							el(
+								"pre",
+								{ className: "p-3 mb-0" },
+								email.text,
+								...email.files.map((n) => `\n\n--- ${n} ---\n${answer?.attachments[n] ?? ""}`)
+							)
+					]
+				];
+				const tabs = el("div", { className: "btn-group btn-group-sm flex-wrap" });
+				const draw = (i) => {
+					[...tabs.children].forEach((t, n) => {
+						t.classList.toggle("active", n === i);
+						t.setAttribute("aria-pressed", n === i);
+					});
+					$("main").lastChild.replaceWith(views[i][1]());
+				};
+				tabs.append(
+					...views.map(([label], i) =>
+						el("button", { className: "btn btn-outline-secondary", onclick: () => draw(i) }, label)
+					)
+				);
+				$("main").replaceChildren(
+					el(
+						"div",
+						{ className: "p-3 border-bottom" },
+						el("div", { className: "fw-semibold" }, email.subject),
+						el(
+							"div",
+							{ className: "small text-secondary mb-2" },
+							`${email.from}, ${new Date(email.date).toLocaleString()}`
+						),
+						tabs
+					),
+					el("div")
+				);
+				draw(0);
+				if (!answer) return $("aside").replaceChildren("There is no answer for this email yet.");
+
+				const orders = structuredClone(answer.orders);
+				const source = flat(
+					[
+						email.from,
+						email.subject,
+						email.text,
+						...Object.entries(answer.attachments).flat()
+					].join(" ")
+				);
+				const changed = () => {
+					dirty = true;
+					$("#undo").hidden = false;
+					$("#ok").textContent = "Save as correct";
+				};
+				const field = (label, object, key, width = "col-6") => {
+					const input = el(key === "name" ? "textarea" : "input", {
+						className: "form-control form-control-sm",
+						value: object[key],
+						...(key === "name" ? { rows: 2 } : {})
+					});
+					const hint = el(
+						"div",
+						{ className: "form-text", hidden: true },
+						"Not in the email as written"
+					);
+					const check = () => {
+						const gone =
+							!!object[key].trim() &&
+							!["unclear", "vendor", "carrier"].includes(key) &&
+							!object[key]
+								.split(key === "discount" ? ";" : "\n")
+								.every((part) => source.includes(flat(part.trim())));
+						input.classList.toggle("missing", gone);
+						hint.hidden = !gone;
+					};
+					input.oninput = () => {
+						object[key] = input.value;
+						check();
+						changed();
+					};
+					check();
+					return el(
+						"div",
+						{ className: width },
+						el("label", { className: "w-100 small" }, label, input),
+						hint
+					);
+				};
+				const remove = (list, item, label) => {
+					const b = el("button", { className: "btn btn-sm btn-outline-secondary" }, "Remove");
+					b.setAttribute("aria-label", label);
+					b.onclick = () => {
+						list.splice(list.indexOf(item), 1);
+						changed();
+						drawOrders();
+					};
+					return b;
+				};
+				const add = (label, list, make) =>
+					el(
+						"button",
+						{
+							className: "btn btn-sm btn-outline-primary",
+							onclick: () => {
+								list.push(make());
+								changed();
+								drawOrders();
+							}
+						},
+						label
+					);
+				const holder = el("div");
+				const drawOrders = () =>
+					holder.replaceChildren(
+						...(orders.length ? [] : [el("p", {}, "The answer is: this is not an order email.")]),
+						...orders.map((o, n) => {
+							const kind = el(
+								"select",
+								{ className: "form-select form-select-sm" },
+								el("option", { value: "order" }, "An order or receipt"),
+								el("option", { value: "shipping" }, "A shipping update")
+							);
+							kind.value = o.kind;
+							kind.onchange = () => {
+								o.kind = kind.value;
+								changed();
+							};
+							const delivered = el("input", {
+								type: "checkbox",
+								className: "form-check-input",
+								checked: o.delivered
+							});
+							delivered.onchange = () => {
+								o.delivered = delivered.checked;
+								changed();
+							};
+							return el(
+								"section",
+								{ className: "border rounded p-3 mb-3" },
+								el(
+									"div",
+									{ className: "row g-2" },
+									el(
+										"div",
+										{ className: "col-6" },
+										el("label", { className: "w-100 small" }, "This email is", kind)
+									),
+									field("Vendor", o, "vendor"),
+									field("Order number", o, "order_number"),
+									field("Order date", o, "order_date")
+								),
+								el("h3", { className: "h6 mt-3" }, `Items (${o.items.length})`),
+								...o.items.map((i) =>
+									el(
+										"div",
+										{ className: "row g-2 border-top pt-2 pb-2" },
+										field("Item", i, "name", "col-12"),
+										field("Part number", i, "sku", "col-9"),
+										field("Qty", i, "quantity", "col-3"),
+										field("Price each", i, "unit_price", "col-6"),
+										field("Line total", i, "line_total", "col-6"),
+										i.unclear ? field("The AI was unsure", i, "unclear", "col-12") : null,
+										el("div", { className: "col-12" }, remove(o.items, i, `Remove ${i.name}`))
+									)
+								),
+								add("Add item", o.items, () => ({
+									name: "",
+									sku: "",
+									quantity: "",
+									unit_price: "",
+									line_total: "",
+									unclear: ""
+								})),
+								el(
+									"div",
+									{ className: "row g-2 mt-2" },
+									field("Shipping", o, "shipping", "col-6"),
+									field("Tax", o, "tax", "col-6"),
+									field("Discount", o, "discount", "col-6"),
+									field("Total", o, "total", "col-6")
+								),
+								el("h3", { className: "h6 mt-3" }, `Parcels (${o.parcels.length})`),
+								...o.parcels.map((p) =>
+									el(
+										"div",
+										{ className: "row g-2 mb-2 align-items-end" },
+										field("Carrier", p, "carrier", "col-3"),
+										field("Tracking number", p, "tracking_number", "col-6"),
+										el(
+											"div",
+											{ className: "col-3" },
+											remove(o.parcels, p, `Remove parcel ${p.tracking_number}`)
+										)
+									)
+								),
+								add("Add parcel", o.parcels, () => ({ carrier: "", tracking_number: "" })),
+								el(
+									"label",
+									{ className: "d-block mt-3" },
+									delivered,
+									" The email says it was delivered"
+								),
+								el("div", { className: "mt-3" }, remove(orders, o, `Remove order ${n + 1}`))
+							);
+						})
+					);
+				drawOrders();
+				const save = async () => {
+					try {
+						await post(`/answer?id=${id}`, { orders, checked: true });
+						dirty = false;
+						await next();
+					} catch (e) {
+						note(`Not saved: ${e.message}`, "danger");
+					}
+				};
+				$("aside").replaceChildren(
+					el("h2", { className: "h5" }, "What the AI should read"),
+					answer.doubts.length
+						? el(
+								"div",
+								{ className: "alert alert-warning py-2" },
+								el("strong", {}, "Look closely"),
+								el("ul", { className: "mb-0 ps-3" }, ...answer.doubts.map((d) => el("li", {}, d)))
+							)
+						: "",
+					holder,
+					add("Add order", orders, () => ({
+						kind: "order",
+						vendor: "",
+						order_number: "",
+						order_date: "",
+						items: [],
+						shipping: "",
+						tax: "",
+						discount: "",
+						total: "",
+						parcels: [],
+						delivered: false
+					})),
+					el(
+						"div",
+						{ className: "actions bg-body border-top mt-3" },
+						el("button", { id: "ok", className: "btn btn-success", onclick: save }, "Looks right"),
+						" ",
+						el(
+							"button",
+							{
+								className: "btn btn-outline-secondary",
+								onclick: () => {
+									dirty = false;
+									next();
+								}
+							},
+							"Skip"
+						),
+						" ",
+						el(
+							"button",
+							{
+								id: "undo",
+								hidden: true,
+								className: "btn btn-outline-secondary",
+								onclick: () => {
+									dirty = false;
+									open(current);
+								}
+							},
+							"Undo my changes"
+						)
+					)
+				);
+			}
+
+			function openResult(v) {
+				$("main").replaceChildren(
+					el(
+						"div",
+						{ className: "p-3" },
+						el("h2", { className: "h5" }, `What happened to each ${v.vendor} email`),
+						el(
+							"table",
+							{ className: "table table-sm" },
+							el(
+								"thead",
+								{},
+								el(
+									"tr",
+									{},
+									...["Email", "Status", "Result"].map((h) => el("th", { scope: "col" }, h))
+								)
+							),
+							el(
+								"tbody",
+								{},
+								...(v.result?.emails ?? []).map((e) =>
+									el(
+										"tr",
+										{},
+										el("td", {}, e.email),
+										el("td", {}, e.status),
+										el(
+											"td",
+											{},
+											e.result,
+											e.reason ? el("div", { className: "small text-secondary" }, e.reason) : null
+										)
+									)
+								)
+							)
+						)
+					)
+				);
+				if (!v.result)
+					return $("aside").replaceChildren(
+						"Run the tests to see what the portal makes of these emails."
+					);
+				$("aside").replaceChildren(
+					el("h2", { className: "h5" }, "What the portal ends up with"),
+					...(v.result.stale
+						? [
+								el(
+									"div",
+									{ className: "alert alert-warning py-2" },
+									"You changed an answer. Run npm run emails:update to refresh this, then check it."
+								)
+							]
+						: []),
+					...(v.result.orders.length ? [] : [el("p", {}, "No orders.")]),
+					...v.result.orders.map((o) =>
+						el(
+							"section",
+							{ className: "border rounded p-3 mb-3" },
+							el(
+								"div",
+								{ className: "fw-semibold" },
+								`${o.vendor}, order ${o.orderNumber || "without a number"}`
+							),
+							el("div", {}, `${o.status}, ${o.orderDate ?? "no date"}`),
+							el(
+								"table",
+								{ className: "table table-sm mt-2" },
+								el(
+									"thead",
+									{},
+									el("tr", {}, ...["Item", "Qty", "Each"].map((h) => el("th", { scope: "col" }, h)))
+								),
+								el(
+									"tbody",
+									{},
+									...o.items.map((i) =>
+										el(
+											"tr",
+											{},
+											el(
+												"td",
+												{},
+												i.name,
+												i.sku ? el("div", { className: "small text-secondary" }, i.sku) : null
+											),
+											el("td", {}, String(i.qty ?? "?")),
+											el("td", {}, dollars(i.unitCents))
+										)
+									)
+								)
+							),
+							el(
+								"div",
+								{},
+								["shipping", "tax", "discount", "total"]
+									.filter((k) => o[`${k}Cents`] !== null)
+									.map((k) => `${k[0].toUpperCase()}${k.slice(1)} ${dollars(o[`${k}Cents`])}`)
+									.join(", ")
+							),
+							...o.parcels.map((p) =>
+								el("div", {}, `${p.carrier || "Unknown carrier"} ${p.trackingNumber}`)
+							)
+						)
+					),
+					el(
+						"div",
+						{ className: "actions bg-body border-top" },
+						el(
+							"button",
+							{
+								className: "btn btn-success",
+								onclick: async () => {
+									try {
+										await post(`/result?vendor=${encodeURIComponent(v.vendor)}`, { checked: true });
+										await next();
+									} catch (e) {
+										note(`Not saved: ${e.message}`, "danger");
+									}
+								}
+							},
+							"Looks right"
+						),
+						" ",
+						el("button", { className: "btn btn-outline-secondary", onclick: next }, "Skip")
+					)
+				);
+			}
+
+			$("#only").onchange = drawList;
+			addEventListener("beforeunload", (e) => {
+				if (dirty) e.preventDefault();
+			});
+			vendors = await get("/list");
+			await open((steps().find((s) => !s.checked) ?? steps()[0]).key);
+		</script>
+	</body>
+</html>

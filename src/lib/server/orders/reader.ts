@@ -111,7 +111,9 @@ const toDate = (s: string): string | null => {
 	if (m) return validDate(+m[3], +m[1], +m[2]);
 	m = t.match(/^(?:[A-Za-z]+,?\s+)?([A-Za-z]{3,})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})/);
 	if (m) return validDate(+m[3], MONTHS.indexOf(m[1].slice(0, 3).toLowerCase()) + 1, +m[2]);
-	m = t.match(/^(?:[A-Za-z]+,?\s+)?(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3,})\.?,?\s+(\d{4})/);
+	m = t.match(
+		/^(?:[A-Za-z]+,?\s+)?(\d{1,2})(?:st|nd|rd|th)?[\s-]+([A-Za-z]{3,})\.?,?[\s-]+(\d{4})/
+	);
 	if (m) return validDate(+m[3], MONTHS.indexOf(m[2].slice(0, 3).toLowerCase()) + 1, +m[1]);
 	return null;
 };
@@ -128,7 +130,22 @@ const toQty = (s: string): number | null => {
 	return Number.isSafeInteger(n) && n > 0 ? n : null;
 };
 
-const money = (s: string): number | null => (s.trim() ? parseMoney(s) : null);
+const money = (s: string): number | null => {
+	if (/^\s*free\s*$/i.test(s)) return 0;
+	return s.trim() ? parseMoney(s) : null;
+};
+
+/** "-$5.00; -$2.50" when an order has several. One that can't be read makes the sum unknown. */
+const toDiscount = (s: string): number | null => {
+	const amounts = s.split(";").filter((part) => part.trim());
+	let sum = 0;
+	for (const amount of amounts) {
+		const cents = money(amount);
+		if (cents == null) return null;
+		sum += cents;
+	}
+	return amounts.length ? Math.abs(sum) : null;
+};
 
 const toReadings = (answer: z.infer<typeof answerSchema>): Reading[] => {
 	const readings: Reading[] = [];
@@ -156,7 +173,6 @@ const toReadings = (answer: z.infer<typeof answerSchema>): Reading[] => {
 				trackingNumber: p.tracking_number.trim().slice(0, 100)
 			}))
 			.filter((p) => p.trackingNumber);
-		const discount = money(o.discount);
 		const reading: Reading = {
 			type: o.kind,
 			vendor: o.vendor.trim().slice(0, 100),
@@ -165,7 +181,7 @@ const toReadings = (answer: z.infer<typeof answerSchema>): Reading[] => {
 			items,
 			shippingCents: money(o.shipping),
 			taxCents: money(o.tax),
-			discountCents: discount == null ? null : Math.abs(discount),
+			discountCents: toDiscount(o.discount),
 			totalCents: money(o.total),
 			parcels,
 			delivered: o.delivered

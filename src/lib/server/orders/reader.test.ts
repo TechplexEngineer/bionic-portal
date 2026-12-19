@@ -108,19 +108,53 @@ describe("readEmail conversions", () => {
 		expect(r.totalCents).toBe(3000);
 		expect(r.items).toEqual([
 			{ name: "A", sku: "s", qty: 3, unitCents: 12.34, flag: "pack of 10?" },
-			{ name: "B", sku: "", qty: null, unitCents: null, flag: "" },
+			{ name: "B", sku: "", qty: null, unitCents: 0, flag: "" },
 			{ name: "C", sku: "", qty: null, unitCents: null, flag: "" }
 		]);
 	});
 
 	it("handles date formats and impossible dates", async () => {
-		const dates = ["2026-12-17", "12/17/2026", "17 Dec 2026", "2026-02-30", "Dec 17", ""];
-		for (const d of dates) {
+		const dates = {
+			"2026-12-17": "2026-12-17",
+			"12/17/2026": "2026-12-17",
+			"17 Dec 2026": "2026-12-17",
+			"17-DEC-2026": "2026-12-17",
+			"2026-02-30": null,
+			"30-FEB-2026": null,
+			"Dec 17": null,
+			"": null
+		};
+		for (const [d, expected] of Object.entries(dates)) {
 			const { ai } = fake({ response: { orders: [order({ order_date: d })] } });
 			const [r] = ok(await readEmail(ai, email));
-			const expected = ["2026-12-17", "2026-12-17", "2026-12-17", null, null, null];
-			expect(r.orderDate).toBe(expected[dates.indexOf(d)]);
+			expect(r.orderDate).toBe(expected);
 		}
+	});
+
+	it("adds up several discounts, and gives none when one can't be read", async () => {
+		const discountOf = async (discount: string) => {
+			const { ai } = fake({ response: { orders: [order({ discount })] } });
+			return ok(await readEmail(ai, email))[0].discountCents;
+		};
+		expect(await discountOf("$-10.00; -$2.50")).toBe(1250);
+		expect(await discountOf("-$10.00;")).toBe(1000);
+		expect(await discountOf("-$10.00; coupon")).toBeNull();
+	});
+
+	it("reads a free line as no cost", async () => {
+		const { ai } = fake({
+			response: {
+				orders: [
+					order({
+						shipping: "FREE",
+						items: [{ name: "Tag", sku: "", quantity: "2", unit_price: "", line_total: "Free" }]
+					})
+				]
+			}
+		});
+		const [r] = ok(await readEmail(ai, email));
+		expect(r.items[0].unitCents).toBe(0);
+		expect(r.shippingCents).toBe(0);
 	});
 
 	it("trims long fields and drops blank parcels", async () => {
