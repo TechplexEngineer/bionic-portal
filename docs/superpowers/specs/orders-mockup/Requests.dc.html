@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Purchase requests</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./bootstrap.min.css">
+<link rel="stylesheet" href="./theme-4909.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Oxanium:wght@600&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="bg-body-tertiary min-vh-100">
+
+<header class="bg-primary text-white py-4">
+<div class="container-lg">
+<div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+<div class="d-flex flex-wrap align-items-center column-gap-4 row-gap-2">
+<img src="./logo-white.svg" alt="4909 Billerica Bionics" width="143" height="72">
+<h1 class="brand-type h2 mb-0">Bionics orders</h1>
+<nav class="d-flex gap-3" aria-label="Main">
+<a class="link-light text-decoration-none py-2" href="Main.dc.html">Orders</a>
+<a class="link-light fw-semibold py-2" href="Requests.dc.html" aria-current="page">Requests</a>
+<a class="link-light text-decoration-none py-2" href="Emails.dc.html">Emails <sc-if value="{{ isAdmin }}" hint-placeholder-val="{{ true }}"><span class="badge text-bg-warning">3</span></sc-if></a>
+<a class="link-light text-decoration-none py-2" href="Vendors.dc.html">Vendors</a>
+</nav>
+</div>
+<div class="d-flex align-items-center gap-3">
+<span>{{ me }}</span>
+</div>
+</div>
+</div>
+</header>
+
+<main class="container-lg py-4">
+<sc-if value="{{ hasNotice }}" hint-placeholder-val="{{ false }}">
+<div class="alert alert-success" role="status">{{ notice }}</div>
+</sc-if>
+
+<section class="card mb-4">
+<h2 class="card-header brand-type h5 mb-0 py-3">Request a part</h2>
+<form class="card-body" onSubmit="{{ add }}">
+<div class="mb-3">
+<label class="form-label fw-semibold" for="r-item">What do you need?</label>
+<input id="r-item" type="text" class="form-control form-control-lg" autocomplete="off" value="{{ entry }}" onChange="{{ onEntry }}" aria-describedby="r-item-help">
+<div id="r-item-help" class="form-text">Describe it in any words, or paste a link. You can add details later.</div>
+</div>
+
+<sc-if value="{{ hasMatches }}" hint-placeholder-val="{{ false }}">
+<div class="mb-3">
+<h3 class="h6">Ordered before</h3>
+<div class="list-group">
+<sc-for list="{{ matches }}" as="x" hint-placeholder-count="3">
+<button type="button" class="{{ x.cls }}" onClick="{{ x.use }}" aria-pressed="{{ x.on }}">
+<span class="row align-items-center gy-1">
+<span class="col-md-7"><span class="d-block fw-semibold">{{ x.name }}</span><span class="d-block text-body-secondary">{{ x.vendor }}, {{ x.sku }}</span></span>
+<span class="col-md-5"><span class="d-block">{{ x.ago }}</span><span class="d-block text-body-secondary">{{ x.last }}</span></span>
+</span>
+</button>
+</sc-for>
+</div>
+</div>
+</sc-if>
+
+<div class="row g-3 mb-3">
+<div class="col-4 col-md-2">
+<label class="form-label" for="r-qty">Quantity</label>
+<input id="r-qty" type="number" min="1" step="1" class="{{ qtyCls }}" value="{{ qty }}" onChange="{{ onQty }}">
+<sc-if value="{{ qtyBad }}" hint-placeholder-val="{{ false }}"><div class="invalid-feedback">Enter 1 or more.</div></sc-if>
+</div>
+<sc-if value="{{ isText }}" hint-placeholder-val="{{ true }}">
+<div class="col-8 col-md-5">
+<label class="form-label" for="r-vendor">Buy from (optional)</label>
+<input id="r-vendor" type="text" class="form-control" value="{{ vendor }}" onChange="{{ onVendor }}">
+<sc-if value="{{ suggested }}" hint-placeholder-val="{{ false }}"><div class="form-text">{{ suggestion }}</div></sc-if>
+</div>
+</sc-if>
+<sc-if value="{{ isLink }}" hint-placeholder-val="{{ false }}">
+<div class="col-8 col-md-4">
+<div class="mb-2">Buy from</div>
+<div class="py-2 fw-semibold">{{ linkVendor }}</div>
+</div>
+</sc-if>
+<sc-if value="{{ askPart }}" hint-placeholder-val="{{ false }}">
+<div class="col-12 col-md-6">
+<label class="form-label" for="r-part">Part number</label>
+<input id="r-part" type="text" class="form-control" value="{{ part }}" onChange="{{ onPart }}" aria-describedby="r-part-help">
+<div id="r-part-help" class="form-text">A West Coast Products page can list several parts. Find the number next to the one you want, like WCP-S020.</div>
+</div>
+</sc-if>
+</div>
+<button type="submit" class="btn btn-primary" disabled="{{ empty }}">Add request</button>
+</form>
+</section>
+
+<section class="card mb-4">
+<h2 class="card-header brand-type h5 mb-0 py-3">Waiting to be ordered</h2>
+<sc-if value="{{ noneWaiting }}" hint-placeholder-val="{{ false }}"><p class="card-body text-body-secondary mb-0">Nothing is waiting to be ordered.</p></sc-if>
+<div class="list-group list-group-flush">
+<sc-for list="{{ requests }}" as="r" hint-placeholder-count="4">
+<article class="list-group-item py-3">
+<sc-if value="{{ r.gone }}" hint-placeholder-val="{{ false }}">
+<div class="d-flex align-items-center justify-content-between gap-2"><span class="text-body-secondary text-break" role="status">Removed “{{ r.item }}”.</span><button type="button" class="btn btn-outline-secondary btn-sm" onClick="{{ r.restore }}" aria-label="{{ r.restoreLabel }}">Undo</button></div>
+</sc-if>
+<sc-if value="{{ r.live }}" hint-placeholder-val="{{ true }}">
+<div class="row align-items-center gy-2">
+<div class="col-lg-4">
+<sc-if value="{{ r.href }}" hint-placeholder-val="{{ false }}"><a class="fw-semibold text-break" href="{{ r.href }}">{{ r.item }}</a></sc-if>
+<sc-if value="{{ r.plain }}" hint-placeholder-val="{{ true }}"><span class="fw-semibold text-break">{{ r.item }}</span></sc-if>
+<div class="text-body-secondary">{{ r.by }}</div>
+<sc-if value="{{ r.notes }}" hint-placeholder-val="{{ false }}"><div class="text-break">{{ r.notes }}</div></sc-if>
+</div>
+<div class="col-3 col-lg-1">Qty {{ r.qty }}</div>
+<div class="col-9 col-lg-2">{{ r.vendorLine }}<span class="d-block text-body-secondary">{{ r.part }}</span></div>
+<div class="col-12 col-lg-2"><sc-if value="{{ r.needs }}" hint-placeholder-val="{{ false }}"><span class="badge text-bg-warning">{{ r.needs }}</span></sc-if></div>
+<div class="col-12 col-lg-3 d-flex flex-wrap justify-content-lg-end gap-2"><sc-if value="{{ isAdmin }}" hint-placeholder-val="{{ true }}"><button type="button" class="btn btn-outline-secondary btn-sm" onClick="{{ r.mark }}" aria-label="{{ r.markLabel }}">Mark ordered</button></sc-if><sc-if value="{{ r.canEdit }}" hint-placeholder-val="{{ true }}"><button type="button" class="btn btn-outline-primary btn-sm" onClick="{{ r.toggle }}" aria-expanded="{{ r.open }}" aria-label="{{ r.editLabel }}">Edit</button><button type="button" class="btn btn-outline-danger btn-sm" onClick="{{ r.remove }}" aria-label="{{ r.removeLabel }}">Remove</button></sc-if></div>
+</div>
+</sc-if>
+<sc-if value="{{ r.maybe }}" hint-placeholder-val="{{ false }}">
+<div class="alert alert-warning d-flex flex-wrap align-items-center justify-content-between gap-2 mt-3 mb-0 py-2">
+<span>{{ r.maybeText }}</span>
+<sc-if value="{{ isAdmin }}" hint-placeholder-val="{{ true }}"><span class="d-flex gap-2"><button type="button" class="btn btn-primary btn-sm" onClick="{{ r.yes }}">Yes, ordered</button><button type="button" class="btn btn-outline-secondary btn-sm" onClick="{{ r.no }}">No</button></span></sc-if>
+</div>
+</sc-if>
+<sc-if value="{{ r.open }}" hint-placeholder-val="{{ false }}">
+<div class="border-top mt-3 pt-3">
+<div class="row g-3 mb-3">
+<div class="col-12 col-md-9"><label class="form-label" for="e-item">Item</label><input id="e-item" type="text" class="form-control" value="{{ r.item }}" onChange="{{ r.set.item }}"></div>
+<div class="col-4 col-md-3"><label class="form-label" for="e-qty">Quantity</label><input id="e-qty" type="number" min="1" step="1" class="form-control" value="{{ r.qty }}" onChange="{{ r.set.qty }}"></div>
+<div class="col-8 col-md-6"><label class="form-label" for="e-vendor">Buy from</label><input id="e-vendor" type="text" class="form-control" value="{{ r.vendor }}" onChange="{{ r.set.vendor }}"></div>
+<div class="col-12 col-md-6"><label class="form-label" for="e-part">Part number</label><input id="e-part" type="text" class="form-control" value="{{ r.part }}" onChange="{{ r.set.part }}"></div>
+<div class="col-12"><label class="form-label" for="e-link">Link</label><input id="e-link" type="text" class="form-control" value="{{ r.url }}" onChange="{{ r.set.url }}"></div>
+<div class="col-12"><label class="form-label" for="e-notes">Notes</label><textarea id="e-notes" rows="2" class="form-control" value="{{ r.notes }}" onChange="{{ r.set.notes }}"></textarea></div>
+</div>
+<button type="button" class="btn btn-primary" onClick="{{ r.toggle }}">Done</button>
+</div>
+</sc-if>
+</article>
+</sc-for>
+</div>
+</section>
+
+<sc-if value="{{ hasOrdered }}" hint-placeholder-val="{{ true }}">
+<section class="card mb-4">
+<h2 class="card-header brand-type h5 mb-0 py-3">Ordered</h2>
+<div class="list-group list-group-flush">
+<sc-for list="{{ ordered }}" as="o" hint-placeholder-count="2">
+<article class="list-group-item py-3">
+<div class="row align-items-center gy-2">
+<div class="col-lg-4"><span class="fw-semibold text-break">{{ o.item }}</span><span class="d-block text-body-secondary">{{ o.by }}</span></div>
+<div class="col-3 col-lg-1">Qty {{ o.qty }}</div>
+<div class="col-9 col-lg-4"><span class="d-block">{{ o.where }}</span><span class="d-block text-body-secondary">{{ o.note }}</span></div>
+<div class="col-6 col-lg-2"><span class="{{ o.badge }}">{{ o.status }}</span></div>
+<div class="col-6 col-lg-1 text-end"><sc-if value="{{ isAdmin }}" hint-placeholder-val="{{ true }}"><button type="button" class="btn btn-outline-secondary btn-sm" onClick="{{ o.undo }}" aria-label="{{ o.undoLabel }}">Undo</button></sc-if></div>
+</div>
+</article>
+</sc-for>
+</div>
+</section>
+</sc-if>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"viewer":{"editor":"enum","options":["admin","member"],"default":"admin"},"startEntry":{"editor":null,"default":""},"$preview":{"width":1280,"height":1250}}'>
+const TODAY = Date.UTC(2026, 11, 18);
+const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const PARTS = {
+  g20: ['20T 20DP spur gear, 1/2" hex bore', 'WCP-S020', 'West Coast Products'],
+  g60: ['60T 20DP spur gear, 1/2" hex bore', 'WCP-S060', 'West Coast Products'],
+  g84: ['84T 20DP aluminum gear, bearing bore', 'am-S084', 'AndyMark'],
+  pin: ['14T 20DP steel pinion gear, 8mm key', 'am-S014', 'AndyMark'],
+  g32: ['32T 32DP gear, 5mm hex bore', 'REV-S032', 'REV Robotics'],
+  bh: ['1/2" hex flanged bearing (10 pack)', 'am-S110', 'AndyMark'],
+  br: ['1.125" OD round flanged bearing', 'WCP-S112', 'West Coast Products'],
+  hex: ['1/2" hex shaft, 36" 7075 aluminum', 'WCP-S036', 'West Coast Products'],
+  krk: ['Kraken X60 brushless motor', 'WCP-S060K', 'West Coast Products'],
+  neo: ['NEO Vortex brushless motor', 'REV-S652', 'REV Robotics'],
+  flex: ['SPARK Flex motor controller', 'REV-S159', 'REV Robotics'],
+  belt: ['HTD 5mm timing belt, 70T x 15mm', 'am-S070', 'AndyMark'],
+  whl: ['4" compliant wheel, 45A durometer', 'am-S045', 'AndyMark'],
+  scr: ['10-32 x 1/2" socket head screw (100 pack)', 'MC-S1032', 'McMaster-Carr'],
+  nut: ['10-32 nylon-insert locknut (100 pack)', 'MC-S1033', 'McMaster-Carr'],
+  pc: ['1/4" polycarbonate sheet, 24" x 48"', 'MC-S2448', 'McMaster-Carr'],
+  wago: ['Wago 221 lever connector, 3-port (50 pack)', 'AMZ-S221', 'Amazon'],
+  wire: ['12 AWG silicone wire, red and black, 25 ft', 'AMZ-S012', 'Amazon'],
+  can: ['CANcoder magnetic encoder', 'CTR-S002', 'CTR Electronics'],
+  jst: ['JST PH 4-pin connector kit', 'DK-S004', 'DigiKey']
+};
+const UPS = ['UPS', '1Z999AA10123456784', 'https://www.ups.com/track?tracknum='];
+const FDX = ['FedEx', '000000000000', 'https://www.fedex.com/fedextrack/?trknbr='];
+const USPS = ['USPS', '9400000000000000000000', 'https://tools.usps.com/go/TrackConfirmAction?tLabels='];
+// id, vendor, date, status, carrier, tracking note, order number, [part, qty, each]
+const ORDERS = [
+  ['o1', 'McMaster-Carr', '2026-12-17', 'Placed', null, 'No tracking number yet', 'S-1017', [['scr', 2, 14.2], ['nut', 2, 6.85], ['pc', 1, 68.4]]],
+  ['o2', 'West Coast Products', '2026-12-14', 'Shipped', UPS, 'In transit, due Mon, Dec 21', 'S-1016', [['g20', 4, 13.99], ['g60', 2, 21.99], ['br', 8, 4.99], ['hex', 2, 24.99]]],
+  ['o3', 'REV Robotics', '2026-12-11', 'Shipped', FDX, 'Out for delivery today', 'S-1015', [['neo', 2, 90], ['flex', 2, 90]]],
+  ['o4', 'DigiKey', '2026-12-02', 'Unknown', null, 'No shipping email found', 'S-1014', [['jst', 1, 18.75]]],
+  ['o5', 'AndyMark', '2026-11-16', 'Delivered', UPS, 'Delivered Nov 20', 'S-1013', [['pin', 4, 12], ['bh', 2, 32], ['whl', 6, 13]]],
+  ['o6', 'Amazon', '2026-11-08', 'Delivered', USPS, 'Delivered Nov 11', 'S-1012', [['wago', 1, 24.99], ['wire', 2, 19.99]]],
+  ['o7', 'West Coast Products', '2026-10-14', 'Delivered', UPS, 'Delivered Oct 19', 'S-1011', [['krk', 4, 217.99], ['g20', 2, 13.99]]],
+  ['o8', 'CTR Electronics', '2026-09-22', 'Delivered', USPS, 'Delivered Sep 26', 'S-1010', [['can', 4, 89.99]]],
+  ['o9', 'AndyMark', '2026-02-09', 'Delivered', UPS, 'Delivered Feb 12', 'S-1009', [['g84', 2, 38], ['belt', 4, 15], ['bh', 1, 32]]],
+  ['o10', 'REV Robotics', '2026-01-20', 'Delivered', FDX, 'Delivered Jan 24', 'S-1008', [['g32', 4, 9.5], ['neo', 1, 90]]]
+].map(([id, vendor, d, status, carrier, note, ref, lines]) => ({ id, vendor, t: Date.parse(d), status, carrier, note, ref, lines }));
+
+const money = (n) => '$' + n.toFixed(2).replace(/\B(?=(\d{3})+\.)/g, ',');
+const day = (t) => { const d = new Date(t); return MON[d.getUTCMonth()] + ' ' + d.getUTCDate(); };
+const ago = (t) => {
+  const n = Math.round((TODAY - t) / 864e5);
+  if (n < 1) return 'Today';
+  if (n === 1) return 'Yesterday';
+  if (n < 14) return n + ' days ago';
+  if (n < 60) return Math.round(n / 7) + ' weeks ago';
+  return Math.round(n / 30.4) + ' months ago';
+};
+const norm = (s) => s.toLowerCase().replace(/(\d)\s*-?\s*(tooth|teeth)\b/g, '$1t').replace(/(\d)\s+(dp|t|mm|awg)\b/g, '$1$2').replace(/[^a-z0-9./]+/g, ' ').trim();
+const edits = (a, b) => {
+  const m = [];
+  for (let i = 0; i <= a.length; i++) {
+    m[i] = [i];
+    for (let j = 1; j <= b.length; j++) {
+      if (!i) { m[0][j] = j; continue; }
+      m[i][j] = Math.min(m[i - 1][j] + 1, m[i][j - 1] + 1, m[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) m[i][j] = Math.min(m[i][j], m[i - 2][j - 2] + 1);
+    }
+  }
+  return m[a.length][b.length];
+};
+const sim = (q, w) => {
+  if (!q || !w) return 0;
+  if (q === w || q + 's' === w || w + 's' === q) return 1;
+  if (w.startsWith(q)) return 0.88;
+  if (q.length > 2 && w.includes(q)) return 0.75;
+  if (/\d/.test(q + w) || q.length < 3) return 0;
+  const s = 1 - edits(q, w) / Math.max(q.length, w.length);
+  return s >= 0.6 ? s * 0.9 : 0;
+};
+
+// the signed-in user; everyone adds requests and edits their own, only admins change the rest or what counts as ordered
+const ADMIN = 'Jordan Lee', MEMBER = 'Sam Rivera';
+const WCP = 'West Coast Products';
+const SHOPS = { 'wcproducts.com': WCP, 'andymark.com': 'AndyMark', 'revrobotics.com': 'REV Robotics', 'mcmaster.com': 'McMaster-Carr', 'amazon.com': 'Amazon', 'digikey.com': 'DigiKey', 'ctr-electronics.com': 'CTR Electronics' };
+const at = (d) => Date.parse('2026-12-' + d);
+const REQUESTS = [
+  { id: 'q1', item: 'Blue threadlocker', qty: '1', vendor: '', part: '', url: '', notes: '', who: 'Sam Rivera', t: TODAY },
+  { id: 'q2', item: '10-32 nylon-insert locknut (100 pack)', qty: '2', vendor: 'McMaster-Carr', part: 'MC-S1033', url: '', notes: '', who: 'Alex Chen', t: at('16') },
+  { id: 'q5', item: '1/4" polycarbonate sheet, 24" x 48"', qty: '2', vendor: 'McMaster-Carr', part: 'MC-S2448', url: '', notes: '', who: 'Jordan Lee', t: at('16') },
+  { id: 'q3', item: 'spur gears', qty: '3', vendor: WCP, part: '', url: 'https://wcproducts.com/products/spur-gears', notes: '', who: 'Sam Rivera', t: at('15') },
+  { id: 'q4', item: '60T 20DP spur gear, 1/2" hex bore', qty: '2', vendor: WCP, part: 'WCP-S060', url: '', notes: '', who: 'Alex Chen', t: at('12') },
+  { id: 'q6', item: 'neo motors', qty: '2', vendor: 'REV Robotics', part: '', url: '', notes: '', who: 'Sam Rivera', t: at('10') }
+];
+// A pasted link, or null for ordinary text
+const readLink = (text) => {
+  const s = text.trim();
+  if (!/^(https?:\/\/\S+|(www\.)?([a-z0-9-]+\.)+[a-z]{2,}\/\S*)$/i.test(s)) return null;
+  try {
+    const u = new URL(/^https?:/i.test(s) ? s : 'https://' + s);
+    const host = u.hostname.replace(/^www\./, '');
+    const shop = Object.keys(SHOPS).find((k) => host === k || host.endsWith('.' + k));
+    const slug = decodeURIComponent(u.pathname.split('/').filter(Boolean).pop() || '').replace(/[-_+]+/g, ' ').trim();
+    return { url: u.href, vendor: shop ? SHOPS[shop] : host, name: slug || 'Item from ' + (shop ? SHOPS[shop] : host) };
+  } catch { return null; }
+};
+const history = (text) => {
+  const toks = norm(text).split(' ').filter(Boolean);
+  if (!toks.length) return [];
+  return Object.keys(PARTS).map((key) => {
+    const [name, sku, vendor] = PARTS[key];
+    const hay = norm(name + ' ' + sku + ' ' + vendor).split(' ');
+    const last = ORDERS.find((o) => o.lines.some((l) => l[0] === key));
+    const line = last.lines.find((l) => l[0] === key);
+    return { key, name, sku, vendor: last.vendor, t: last.t, qty: line[1], each: line[2], score: toks.reduce((s, t) => s + Math.max(...hay.map((w) => sim(t, w))), 0) / toks.length };
+  }).filter((x) => x.score >= 0.5).sort((a, b) => b.score - a.score || b.t - a.t);
+};
+const key = (x) => x.toLowerCase().replace(/[^a-z0-9]/g, '');
+const score = (text, hay) => { const toks = norm(text).split(' ').filter(Boolean); const words = norm(hay).split(' '); return toks.length ? toks.reduce((n, t) => n + Math.max(...words.map((w) => sim(t, w))), 0) / toks.length : 0; };
+// Give each ordered line to the oldest matching requests first. A part number and vendor match counts by itself;
+// a match on wording alone is only a suggestion until someone confirms it.
+const matchOrders = (list) => {
+  const left = {};
+  const out = {};
+  const orders = [...ORDERS].sort((a, b) => a.t - b.t);
+  const wanted = list.filter((q) => !q.byHand && !q.undone && !q.removed).sort((a, b) => a.t - b.t);
+  for (const sure of [true, false]) for (const q of wanted) {
+    if (out[q.id] && (out[q.id].got || !sure)) continue;
+    const want = goodQty(q.qty) ? Number(q.qty) : 1;
+    for (const o of orders) {
+      if (o.t < q.t) continue;
+      for (const [k, n] of o.lines) {
+        const id = o.id + k;
+        const [name, sku] = PARTS[k];
+        const exact = q.part ? key(q.part) === key(sku) && key(q.vendor) === key(o.vendor) : q.confirmed === id;
+        const free = left[id] ?? n;
+        if (!free) continue;
+        if (sure && exact) {
+          const m = out[q.id] || (out[q.id] = { got: 0, want, orders: [] });
+          const take = Math.min(free, want - m.got);
+          if (take > 0) { m.got += take; left[id] = free - take; m.orders.push(o); }
+        } else if (!sure && !q.part && !q.url && !out[q.id] && q.rejected !== id && (!q.vendor || key(q.vendor) === key(o.vendor)) && score(q.item, name) >= 0.7) {
+          out[q.id] = { got: 0, want, maybe: { id, name, sku, order: o, n } };
+        }
+      }
+    }
+  }
+  return out;
+};
+const goodQty = (q) => /^[1-9]\d*$/.test(String(q).trim());
+
+class Component extends DCLogic {
+  state = { list: REQUESTS, qty: '1' };
+
+  renderVals() {
+    const st = this.state;
+    const isAdmin = this.props.viewer !== 'member';
+    const me = isAdmin ? ADMIN : MEMBER;
+    const entry = st.entry ?? this.props.startEntry ?? '';
+    const link = readLink(entry);
+    const part = st.part || '';
+    const found = link ? [] : history(entry);
+    const picked = found.find((x) => x.key === st.pick);
+    const best = picked || (found[0] && found[0].score >= 0.7 ? found[0] : null);
+    const vendor = st.vendor ?? (best ? best.vendor : '');
+    const suggested = !!best && vendor === best.vendor;
+    const qtyBad = !goodQty(st.qty);
+    const askPart = !!link && link.vendor === WCP;
+    const linked = matchOrders(st.list);
+    const isDone = (q) => !!q.byHand || (!!linked[q.id] && linked[q.id].got >= linked[q.id].want);
+    const waiting = st.list.filter((q) => !isDone(q) && (!q.removed || q.id === st.removed));
+    const stamp = (t) => (TODAY - t < 2 * 864e5 ? ago(t).toLowerCase() : day(t));
+    const BADGE = { Placed: 'text-bg-warning', Shipped: 'text-bg-info', Delivered: 'text-bg-primary', Unknown: 'text-bg-secondary' };
+    const change = (id, patch) => this.setState((s) => ({ list: s.list.map((r) => (r.id === id ? { ...r, ...patch } : r)) }));
+    const settle = (id, patch) => isAdmin && change(id, patch);
+    const add = (e) => {
+      if (e && e.preventDefault) e.preventDefault();
+      if (!entry.trim() || qtyBad) return;
+      const item = link ? link.name : entry.trim();
+      const request = {
+        id: 'n' + (st.list.length + 1), item, qty: String(st.qty).trim(), vendor: link ? link.vendor : vendor.trim(),
+        part: askPart ? part.trim() : picked && vendor === picked.vendor ? picked.sku : '', url: link ? link.url : '', notes: '', who: me, t: TODAY
+      };
+      this.setState((s) => ({ list: [request, ...s.list], entry: '', qty: '1', part: '', vendor: undefined, pick: '', removed: '', notice: 'Added “' + item + '”.' }));
+    };
+    return {
+      me, isAdmin, entry, qty: st.qty, vendor, part, add, qtyBad, empty: !entry.trim(), isLink: !!link, isText: !link, askPart,
+      linkVendor: link ? link.vendor : '', qtyCls: qtyBad ? 'form-control is-invalid' : 'form-control',
+      hasNotice: !!st.notice, notice: st.notice || '',
+      onEntry: (e) => this.setState({ entry: e.target.value, pick: '', notice: '' }),
+      onQty: (e) => this.setState({ qty: e.target.value }),
+      onVendor: (e) => this.setState({ vendor: e.target.value }),
+      onPart: (e) => this.setState({ part: e.target.value }),
+      suggested, suggestion: best ? 'Suggested from ' + (picked ? 'your pick' : 'the closest match') + ', last ordered ' + ago(best.t).toLowerCase() + '.' : '',
+      hasMatches: found.length > 0,
+      matches: found.slice(0, 3).map((x) => ({
+        name: x.name, vendor: x.vendor, sku: x.sku, ago: 'Last ordered ' + ago(x.t).toLowerCase(), last: day(x.t) + ', ' + x.qty + ' at ' + money(x.each),
+        on: x.key === st.pick, cls: 'list-group-item list-group-item-action' + (x.key === st.pick ? ' border-primary bg-primary-subtle' : ''),
+        use: () => this.setState({ entry: x.name, pick: x.key, vendor: undefined })
+      })),
+      hasOrdered: st.list.some(isDone),
+      ordered: st.list.filter(isDone).map((q) => {
+        const os = q.byHand ? [] : linked[q.id].orders;
+        const o = os[os.length - 1];
+        return {
+          item: q.item, qty: q.qty, by: q.who + ', ' + stamp(q.t), status: o ? o.status : 'Ordered', badge: 'badge ' + (o ? BADGE[o.status] : 'text-bg-secondary'),
+          where: o ? o.vendor + ', ' + (os.length > 1 ? 'orders ' : 'order ') + os.map((x) => x.ref).join(' and ') : 'Marked by ' + q.byHand,
+          note: o ? 'Ordered ' + day(o.t) + (o.status === 'Placed' ? '' : '. ' + o.note) : 'No order email',
+          undo: () => settle(q.id, { byHand: '', confirmed: '', undone: true }), undoLabel: 'Move ' + q.item + ' back to waiting'
+        };
+      }),
+      // a removed request leaves a line with Undo until the next one is removed or added
+      noneWaiting: !waiting.length,
+      requests: waiting.map((r) => {
+        const m = linked[r.id];
+        const maybe = m && m.maybe;
+        const wcpLink = r.vendor === WCP && !!r.url;
+        const canEdit = isAdmin || r.who === me;
+        const open = canEdit && !r.removed && st.open === r.id;
+        const href = (readLink(r.url) || { url: '' }).url;
+        const set = {};
+        ['item', 'qty', 'vendor', 'part', 'url', 'notes'].forEach((k) => { set[k] = (e) => canEdit && change(r.id, { [k]: e.target.value }); });
+        return {
+          ...r, set, open, canEdit, gone: !!r.removed, live: !r.removed,
+          remove: () => canEdit && this.setState((s) => ({ list: s.list.map((q) => (q.id === r.id ? { ...q, removed: true } : q)), removed: r.id, open: '', notice: '' })), removeLabel: 'Remove ' + r.item,
+          restore: () => canEdit && change(r.id, { removed: false }), restoreLabel: 'Put back ' + r.item, href, plain: !href, by: r.who + ', ' + stamp(r.t),
+          maybe: !!maybe, maybeText: maybe ? (isAdmin ? 'Is this the ' : 'This may be the ') + maybe.name + ' ordered ' + day(maybe.order.t) + ' (quantity ' + maybe.n + ', order ' + maybe.order.ref + ')' + (isAdmin ? '?' : '. An admin needs to confirm it.') : '',
+          yes: () => settle(r.id, { confirmed: maybe.id, part: maybe.sku, vendor: maybe.order.vendor }), no: () => settle(r.id, { rejected: maybe.id }),
+          mark: () => settle(r.id, { byHand: me, undone: false }), markLabel: 'Mark ' + r.item + ' as ordered', vendorLine: r.vendor || 'No vendor yet',
+          needs: m && m.got ? m.got + ' of ' + m.want + ' ordered' : wcpLink && !r.part ? 'Needs part number' : !r.vendor && !r.url ? 'Needs vendor' : '',
+          editLabel: 'Edit ' + r.item, toggle: () => canEdit && this.setState({ open: open ? '' : r.id })
+        };
+      })
+    };
+  }
+}
+</script>
+</body>
+</html>

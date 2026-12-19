@@ -1,0 +1,37 @@
+/* Team 4909 Billerica Bionics theme, loaded after bootstrap.min.css. BMHS Green: #154733 */
+:root, [data-bs-theme=light] {
+  --bs-primary: #154733;
+  --bs-primary-rgb: 21, 71, 51;
+  --bs-link-color: #154733;
+  --bs-link-color-rgb: 21, 71, 51;
+  --bs-link-hover-color: #0d2e21;
+  --bs-link-hover-color-rgb: 13, 46, 33;
+  --bs-focus-ring-color: rgba(21, 71, 51, .35);
+  --bs-highlight-bg: #cde5d9;
+  --bs-primary-bg-subtle: #dcebe3;
+}
+/* JAF Mashine Semibold is the team font (Adobe Fonts); Oxanium stands in until it is licensed and loaded. */
+.brand-type { font-family: jaf-mashine, Oxanium, system-ui, sans-serif; font-weight: 600; }
+.nav-pills { --bs-nav-pills-link-active-bg: #154733; }
+.btn-outline-primary {
+  --bs-btn-color: #154733;
+  --bs-btn-border-color: #154733;
+  --bs-btn-hover-bg: #154733;
+  --bs-btn-hover-border-color: #154733;
+  --bs-btn-active-bg: #0d2e21;
+  --bs-btn-active-border-color: #0d2e21;
+  --bs-btn-focus-shadow-rgb: 21, 71, 51;
+}
+.form-control:focus, .form-select:focus { border-color: #154733; box-shadow: 0 0 0 .25rem rgba(21, 71, 51, .25); }
+header .form-control:focus { box-shadow: 0 0 0 .25rem rgba(255, 255, 255, .45); }
+.btn-primary {
+  --bs-btn-bg: #154733;
+  --bs-btn-border-color: #154733;
+  --bs-btn-hover-bg: #0d2e21;
+  --bs-btn-hover-border-color: #0d2e21;
+  --bs-btn-active-bg: #0d2e21;
+  --bs-btn-active-border-color: #0d2e21;
+  --bs-btn-disabled-bg: #154733;
+  --bs-btn-disabled-border-color: #154733;
+  --bs-btn-focus-shadow-rgb: 21, 71, 51;
+}

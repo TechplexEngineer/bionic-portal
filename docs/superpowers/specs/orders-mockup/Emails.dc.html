@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Order emails</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./bootstrap.min.css">
+<link rel="stylesheet" href="./theme-4909.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Oxanium:wght@600&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="bg-body-tertiary min-vh-100">
+
+<header class="bg-primary text-white py-4">
+<div class="container-lg">
+<div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+<div class="d-flex flex-wrap align-items-center column-gap-4 row-gap-2">
+<img src="./logo-white.svg" alt="4909 Billerica Bionics" width="143" height="72">
+<h1 class="brand-type h2 mb-0">Bionics orders</h1>
+<nav class="d-flex gap-3" aria-label="Main">
+<a class="link-light text-decoration-none py-2" href="Main.dc.html">Orders</a>
+<a class="link-light text-decoration-none py-2" href="Requests.dc.html">Requests</a>
+<a class="link-light fw-semibold py-2" href="Emails.dc.html" aria-current="page">Emails <sc-if value="{{ isAdmin }}" hint-placeholder-val="{{ true }}"><span class="badge text-bg-warning">{{ todo }}</span></sc-if></a>
+<a class="link-light text-decoration-none py-2" href="Vendors.dc.html">Vendors</a>
+</nav>
+</div>
+<div class="d-flex align-items-center gap-3">
+<span aria-live="polite">{{ checked }}</span>
+<button type="button" class="btn btn-outline-light" onClick="{{ checkNow }}">Check now</button>
+</div>
+</div>
+</div>
+</header>
+
+<main class="container-lg py-4">
+
+<sc-if value="{{ listing }}" hint-placeholder-val="{{ true }}">
+<div>
+<sc-if value="{{ hasNotice }}" hint-placeholder-val="{{ false }}">
+<div class="alert alert-success" role="status">{{ notice }}</div>
+</sc-if>
+<sc-for list="{{ groups }}" as="g" hint-placeholder-count="2">
+<section class="card mb-4">
+<h2 class="card-header brand-type h5 mb-0 py-3">{{ g.title }}</h2>
+<div class="list-group list-group-flush">
+<sc-for list="{{ g.emails }}" as="e" hint-placeholder-count="3">
+<button type="button" class="list-group-item list-group-item-action py-3" onClick="{{ e.open }}">
+<span class="row align-items-center gy-2">
+<span class="col-lg-6 d-flex gap-3">
+<span class="flex-shrink-0" style="width: 56px">{{ e.day }}</span>
+<span>
+<span class="d-block fw-semibold">{{ e.subject }}</span>
+<span class="d-block text-body-secondary">{{ e.from }}</span>
+</span>
+</span>
+<span class="col-lg-2"><span class="{{ e.badge }}">{{ e.status }}</span></span>
+<span class="col-lg-4 text-body-secondary">{{ e.result }}</span>
+</span>
+</button>
+</sc-for>
+</div>
+</section>
+</sc-for>
+</div>
+</sc-if>
+
+<sc-if value="{{ reviewing }}" hint-placeholder-val="{{ false }}">
+<div>
+<button type="button" class="btn btn-link px-0 mb-2" onClick="{{ back }}">Back to all emails</button>
+<div class="d-flex flex-wrap align-items-center gap-3 mb-3">
+<h2 class="brand-type h4 mb-0">{{ cur.subject }}</h2>
+<span class="{{ cur.badge }}">{{ cur.status }}</span>
+</div>
+<sc-if value="{{ cur.hasWhy }}" hint-placeholder-val="{{ true }}">
+<div class="alert alert-warning">{{ cur.why }}</div>
+</sc-if>
+
+<div class="row g-4">
+<div class="col-lg-5">
+<section class="card">
+<div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+<h3 class="h6 mb-0">What was sent</h3>
+<div class="btn-group btn-group-sm" role="group" aria-label="Source">
+<sc-for list="{{ tabs }}" as="t" hint-placeholder-count="2">
+<button type="button" class="{{ t.cls }}" onClick="{{ t.pick }}" aria-pressed="{{ t.on }}">{{ t.label }}</button>
+</sc-for>
+</div>
+</div>
+<div class="card-body">
+<sc-if value="{{ showPdf }}" hint-placeholder-val="{{ true }}">
+<div class="border bg-white p-3 p-xl-4 shadow-sm">
+<div class="fw-bold fs-5">{{ cur.src.title }}</div>
+<div class="small text-body-secondary mb-3">{{ cur.src.meta }}</div>
+<table class="table table-sm small mb-3" style="width: 100%">
+<thead><tr><th scope="col" style="width: 58%">Description</th><th scope="col" class="text-end" style="width: 14%">Qty</th><th scope="col" class="text-end" style="width: 28%">Amount</th></tr></thead>
+<tbody>
+<sc-for list="{{ cur.src.rows }}" as="r" hint-placeholder-count="3">
+<tr><td>{{ r.name }}<span class="d-block text-body-secondary">{{ r.sku }}</span></td><td class="text-end">{{ r.qty }}</td><td class="text-end">{{ r.amount }}</td></tr>
+</sc-for>
+</tbody>
+</table>
+<sc-for list="{{ cur.src.totals }}" as="t" hint-placeholder-count="3">
+<div class="d-flex justify-content-between small"><span>{{ t.label }}</span><span>{{ t.amount }}</span></div>
+</sc-for>
+</div>
+</sc-if>
+<sc-if value="{{ showEmail }}" hint-placeholder-val="{{ false }}">
+<div>
+<div class="small text-body-secondary">From {{ cur.from }}, {{ cur.day }}</div>
+<p class="mt-3 mb-0" style="white-space: pre-line">{{ cur.src.body }}</p>
+</div>
+</sc-if>
+<sc-if value="{{ isAdmin }}" hint-placeholder-val="{{ true }}"><a class="btn btn-outline-secondary btn-sm mt-3" href="https://mail.google.com/">Open in Gmail</a></sc-if>
+</div>
+</section>
+</div>
+
+<div class="col-lg-7">
+<sc-if value="{{ comparing }}" hint-placeholder-val="{{ false }}">
+<section class="card mb-4">
+<h3 class="card-header h6 mb-0 py-3">What would change</h3>
+<div class="card-body">
+<table class="table align-middle" style="width: 100%">
+<thead><tr><th scope="col" style="width: 50%">Detail</th><th scope="col" style="width: 25%">Order now</th><th scope="col" style="width: 25%">This email</th></tr></thead>
+<tbody>
+<sc-for list="{{ diff }}" as="x" hint-placeholder-count="2">
+<tr><th scope="row" class="fw-normal">{{ x.field }}</th><td>{{ x.now }}</td><td class="fw-semibold bg-warning-subtle">{{ x.next }}</td></tr>
+</sc-for>
+</tbody>
+</table>
+<sc-if value="{{ readOnly }}" hint-placeholder-val="{{ false }}"><p class="text-body-secondary mb-0">Only admins can update the order.</p></sc-if>
+<sc-if value="{{ isAdmin }}" hint-placeholder-val="{{ true }}">
+<div class="d-flex flex-wrap gap-2">
+<button type="button" class="btn btn-primary" onClick="{{ useNew }}">Update order</button>
+<button type="button" class="btn btn-outline-primary" onClick="{{ keepOld }}">Keep order as it is</button>
+<button type="button" class="btn btn-outline-secondary" onClick="{{ editByHand }}">Edit by hand</button>
+</div>
+</sc-if>
+</div>
+</section>
+</sc-if>
+<sc-if value="{{ showForm }}" hint-placeholder-val="{{ true }}">
+<section class="card mb-4">
+<h3 class="card-header h6 mb-0 py-3">What the app read</h3>
+<div class="card-body">
+<div class="mb-3">
+<label class="form-label" for="f-type">This email is</label>
+<select id="f-type" class="form-select" value="{{ form.type }}" onChange="{{ set.type }}">
+<option value="order">An order or receipt</option>
+<option value="shipping">A shipping update</option>
+<option value="none">Not about an order</option>
+</select>
+</div>
+
+<sc-if value="{{ isOrderish }}" hint-placeholder-val="{{ true }}">
+<div class="row g-3 mb-4">
+<div class="col-sm-5"><label class="form-label" for="f-vendor">Vendor</label><input id="f-vendor" type="text" class="form-control" value="{{ form.vendor }}" onChange="{{ set.vendor }}"></div>
+<div class="col-sm-3"><label class="form-label" for="f-ref">Order number</label><input id="f-ref" type="text" class="form-control" value="{{ form.ref }}" onChange="{{ set.ref }}"></div>
+<div class="col-sm-4"><label class="form-label" for="f-date">Order date</label><input id="f-date" type="date" class="form-control" value="{{ form.date }}" onChange="{{ set.date }}"></div>
+</div>
+</sc-if>
+
+<sc-if value="{{ isShipping }}" hint-placeholder-val="{{ false }}">
+<div class="row g-3 mb-4">
+<div class="col-sm-4"><label class="form-label" for="f-carrier">Carrier</label><input id="f-carrier" type="text" class="form-control" value="{{ form.carrier }}" onChange="{{ set.carrier }}"></div>
+<div class="col-sm-8"><label class="form-label" for="f-track">Tracking number</label><input id="f-track" type="text" class="form-control" value="{{ form.track }}" onChange="{{ set.track }}"></div>
+</div>
+</sc-if>
+
+<sc-if value="{{ isOrder }}" hint-placeholder-val="{{ true }}">
+<div>
+<h4 class="h6 mb-3">Items</h4>
+<sc-for list="{{ items }}" as="i" hint-placeholder-count="3">
+<div class="border-top py-3">
+<div class="row g-2">
+<div class="col-12"><label class="form-label small mb-1" for="{{ i.idName }}">Item</label><input id="{{ i.idName }}" type="text" class="form-control" value="{{ i.name }}" onChange="{{ i.setName }}"></div>
+<div class="col-12 col-sm-4"><label class="form-label small mb-1" for="{{ i.idSku }}">Part number</label><input id="{{ i.idSku }}" type="text" class="form-control" value="{{ i.sku }}" onChange="{{ i.setSku }}"></div>
+<div class="col-3 col-sm-2"><label class="form-label small mb-1" for="{{ i.idQty }}">Qty</label><input id="{{ i.idQty }}" type="text" inputmode="numeric" class="{{ i.qtyCls }}" value="{{ i.qty }}" onChange="{{ i.setQty }}"></div>
+<div class="col-5 col-sm-3"><label class="form-label small mb-1" for="{{ i.idEach }}">Price each</label><input id="{{ i.idEach }}" type="text" inputmode="decimal" class="form-control" value="{{ i.each }}" onChange="{{ i.setEach }}"></div>
+<div class="col-4 col-sm-3 d-flex align-items-end"><button type="button" class="btn btn-outline-secondary w-100" onClick="{{ i.remove }}" aria-label="{{ i.removeLabel }}">Remove</button></div>
+<sc-if value="{{ i.flagged }}" hint-placeholder-val="{{ false }}"><div class="col-12 small text-warning-emphasis">{{ i.flag }}</div></sc-if>
+</div>
+</div>
+</sc-for>
+<button type="button" class="btn btn-outline-primary btn-sm mb-4" onClick="{{ addItem }}">Add item</button>
+<div class="row g-3 mb-3">
+<div class="col-4"><label class="form-label" for="f-ship">Shipping</label><input id="f-ship" type="text" inputmode="decimal" class="form-control" value="{{ form.shipping }}" onChange="{{ set.shipping }}"></div>
+<div class="col-4"><label class="form-label" for="f-tax">Tax</label><input id="f-tax" type="text" inputmode="decimal" class="form-control" value="{{ form.tax }}" onChange="{{ set.tax }}"></div>
+<div class="col-4"><label class="form-label" for="f-total">Receipt total</label><input id="f-total" type="text" inputmode="decimal" class="form-control" value="{{ form.total }}" onChange="{{ set.total }}"></div>
+</div>
+<div class="{{ sumCls }}" role="status">{{ sumText }}</div>
+</div>
+</sc-if>
+
+<div class="d-flex flex-wrap gap-2">
+<button type="button" class="btn btn-primary" onClick="{{ save }}">{{ saveLabel }}</button>
+<sc-if value="{{ hasVendor }}" hint-placeholder-val="{{ true }}"><a class="btn btn-outline-secondary" href="Vendors.dc.html">{{ teachLabel }}</a></sc-if>
+</div>
+</div>
+</section>
+</sc-if>
+<sc-if value="{{ showRead }}" hint-placeholder-val="{{ false }}">
+<section class="card mb-4">
+<h3 class="card-header h6 mb-0 py-3">What the app read</h3>
+<div class="card-body">
+<dl class="row mb-0">
+<sc-for list="{{ facts }}" as="x" hint-placeholder-count="4">
+<dt class="col-5 col-sm-4">{{ x.label }}</dt><dd class="col-7 col-sm-8">{{ x.value }}</dd>
+</sc-for>
+</dl>
+<sc-if value="{{ hasItems }}" hint-placeholder-val="{{ true }}">
+<table class="table align-middle mt-3" style="width: 100%">
+<thead><tr><th scope="col" style="width: 62%">Item</th><th scope="col" class="text-end" style="width: 14%">Qty</th><th scope="col" class="text-end" style="width: 24%">Price each</th></tr></thead>
+<tbody>
+<sc-for list="{{ items }}" as="i" hint-placeholder-count="3">
+<tr><th scope="row" class="fw-normal">{{ i.name }}<span class="d-block small text-body-secondary">{{ i.sku }}</span></th><td class="{{ i.readQtyCls }}">{{ i.qty }}</td><td class="text-end">{{ i.readEach }}</td></tr>
+</sc-for>
+</tbody>
+</table>
+</sc-if>
+<sc-if value="{{ hasTotal }}" hint-placeholder-val="{{ true }}"><div class="{{ sumCls }}">{{ sumText }}</div></sc-if>
+<p class="text-body-secondary mb-0">Only admins can correct emails.</p>
+</div>
+</section>
+</sc-if>
+<sc-if value="{{ hasRelated }}" hint-placeholder-val="{{ false }}">
+<section class="card">
+<h3 class="card-header h6 mb-0 py-3">{{ relatedTitle }}</h3>
+<div class="list-group list-group-flush">
+<sc-for list="{{ related }}" as="x" hint-placeholder-count="2">
+<button type="button" class="list-group-item list-group-item-action d-flex gap-3" onClick="{{ x.open }}">
+<span class="flex-shrink-0" style="width: 56px">{{ x.day }}</span>
+<span><span class="d-block fw-semibold">{{ x.subject }}</span><span class="d-block text-body-secondary">{{ x.result }}</span></span>
+</button>
+</sc-for>
+</div>
+</section>
+</sc-if>
+</div>
+</div>
+</div>
+</sc-if>
+
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"viewer":{"editor":"enum","options":["admin","member"],"default":"admin"},"openEmail":{"editor":null,"default":""},"$preview":{"width":1280,"height":1120}}'>
+const it = (name, sku, qty, each, flag) => ({ name, sku, qty: String(qty), each: each.toFixed(2), flag: flag || '' });
+const BELT = ['HTD 5mm timing belt, 70T x 15mm', 'am-S070'], WHEEL = ['4" compliant wheel, 45A durometer', 'am-S045'], BEAR = ['1/2" hex flanged bearing (10 pack)', 'am-S110'];
+const WCP = [it('20T 20DP spur gear, 1/2" hex bore', 'WCP-S020', 4, 13.99), it('60T 20DP spur gear, 1/2" hex bore', 'WCP-S060', 2, 21.99), it('1.125" OD round flanged bearing', 'WCP-S112', 8, 4.99), it('1/2" hex shaft, 36" 7075 aluminum', 'WCP-S036', 2, 24.99)];
+const EMAILS = [
+  { id: 'e1', day: 'Dec 18', from: 'orders@andymark.example', subject: 'Order confirmation S-1018', status: 'Needs review',
+    why: 'The items, shipping and tax don’t add up to the receipt total. Check the quantities against the PDF.', result: 'Total is off by $32.00',
+    src: { title: 'AndyMark', meta: 'Order S-1018, December 18, 2026', rows: [[...BELT, 4, 60], [...WHEEL, 6, 78], [...BEAR, 2, 64]], totals: [['Shipping', 14.5], ['Tax', 0], ['Total', 216.5]], body: 'Thanks for your order!\n\nYour receipt for order S-1018 is attached. We’ll email you again when it ships.' },
+    form: { type: 'order', vendor: 'AndyMark', ref: 'S-1018', date: '2026-12-18', items: [it(...BELT, 4, 15), it(...WHEEL, 6, 13), it(...BEAR, 1, 32, 'The quantity wasn’t clear in the PDF text.')], shipping: '14.50', tax: '0.00', total: '216.50', carrier: '', track: '' } },
+  { id: 'e9', day: 'Dec 17', from: 'orders@revrobotics.example', subject: 'Updated invoice for order S-1015', status: 'Needs review',
+    why: 'This email disagrees with what we already have for order S-1015. The order stays as it is until you choose.', result: 'Order S-1015: quantity and total changed',
+    diff: [['Quantity of SPARK Flex motor controller', '2', '1'], ['Receipt total', '$360.00', '$270.00']],
+    src: { title: 'REV Robotics', meta: 'Updated invoice, order S-1015, December 17, 2026', rows: [['NEO Vortex brushless motor', 'REV-S652', 2, 180], ['SPARK Flex motor controller', 'REV-S159', 1, 90]], totals: [['Shipping', 0], ['Tax', 0], ['Total', 270]], body: 'One SPARK Flex is out of stock, so we removed it from your order. Your updated invoice is attached.' },
+    form: { type: 'order', vendor: 'REV Robotics', ref: 'S-1015', date: '2026-12-11', items: [it('NEO Vortex brushless motor', 'REV-S652', 2, 90), it('SPARK Flex motor controller', 'REV-S159', 1, 90)], shipping: '0.00', tax: '0.00', total: '270.00', carrier: '', track: '' } },
+  { id: 'e2', day: 'Dec 15', from: 'mentor@example.com', subject: 'Fwd: hardware store receipt', status: 'Couldn’t read',
+    why: 'The attached PDF is a scan with no readable text. Enter the order from the picture.', result: 'Scanned PDF, no text found',
+    src: { title: 'Hardware store', meta: 'Scanned receipt, December 14, 2026', rows: [['Threadlocker, blue, 10 ml', '', 1, 8.97], ['Zip ties, 8 in (100 pack)', '', 2, 12.96]], totals: [['Tax', 1.37], ['Total', 23.3]], body: 'Picked these up for the drivetrain. Receipt attached.' },
+    form: { type: 'order', vendor: '', ref: '', date: '', items: [{ name: '', sku: '', qty: '', each: '', flag: '' }], shipping: '', tax: '', total: '', carrier: '', track: '' } },
+  { id: 'e3', day: 'Dec 17', from: 'sales@mcmaster.example', subject: 'Receipt for order S-1017', status: 'Read', why: '', result: 'New order S-1017: 3 items, $110.50',
+    src: { title: 'McMaster-Carr', meta: 'Order S-1017, December 17, 2026', rows: [['10-32 x 1/2" socket head screw (100 pack)', 'MC-S1032', 2, 28.4], ['10-32 nylon-insert locknut (100 pack)', 'MC-S1033', 2, 13.7], ['1/4" polycarbonate sheet, 24" x 48"', 'MC-S2448', 1, 68.4]], totals: [['Shipping', 0], ['Tax', 0], ['Total', 110.5]], body: 'Your receipt is attached.' },
+    form: { type: 'order', vendor: 'McMaster-Carr', ref: 'S-1017', date: '2026-12-17', items: [it('10-32 x 1/2" socket head screw (100 pack)', 'MC-S1032', 2, 14.2), it('10-32 nylon-insert locknut (100 pack)', 'MC-S1033', 2, 6.85), it('1/4" polycarbonate sheet, 24" x 48"', 'MC-S2448', 1, 68.4)], shipping: '0.00', tax: '0.00', total: '110.50', carrier: '', track: '' } },
+  { id: 'e4', day: 'Dec 16', from: 'shipping@wcproducts.example', subject: 'Your order S-1016 has shipped', status: 'Read', why: '', result: 'Order S-1016: added UPS tracking number',
+    src: { body: 'Good news! Order S-1016 is on its way.\n\nCarrier: UPS\nTracking number: 1Z999AA10123456784' },
+    form: { type: 'shipping', vendor: 'West Coast Products', ref: 'S-1016', date: '2026-12-14', items: [], shipping: '', tax: '', total: '', carrier: 'UPS', track: '1Z999AA10123456784' } },
+  { id: 'e8', day: 'Dec 15', from: 'billing@wcproducts.example', subject: 'Payment receipt for #S-1016', status: 'Read', why: '', result: 'Order S-1016: nothing new',
+    src: { title: 'West Coast Products', meta: 'Order S-1016, December 14, 2026', rows: WCP.map((x) => [x.name, x.sku, Number(x.qty), x.qty * x.each]), totals: [['Shipping', 0], ['Tax', 0], ['Total', 189.84]], body: 'We received your payment. Your receipt is attached.' },
+    form: { type: 'order', vendor: 'West Coast Products', ref: '#S-1016', date: '2026-12-14', items: WCP, shipping: '0.00', tax: '0.00', total: '189.84', carrier: '', track: '' } },
+  { id: 'e7', day: 'Dec 14', from: 'orders@wcproducts.example', subject: 'Order confirmation S-1016', status: 'Read', why: '', result: 'New order S-1016: 4 items, $189.84',
+    src: { title: 'West Coast Products', meta: 'Order S-1016, December 14, 2026', rows: WCP.map((x) => [x.name, x.sku, Number(x.qty), x.qty * x.each]), totals: [['Shipping', 0], ['Tax', 0], ['Total', 189.84]], body: 'Thanks for your order. A copy is attached.' },
+    form: { type: 'order', vendor: 'West Coast Products', ref: 'S-1016', date: '2026-12-14', items: WCP, shipping: '0.00', tax: '0.00', total: '189.84', carrier: '', track: '' } },
+  { id: 'e5', day: 'Dec 11', from: 'orders@revrobotics.example', subject: 'REV Robotics order S-1015', status: 'Corrected', why: '', result: 'New order S-1015: 2 items, $360.00',
+    src: { title: 'REV Robotics', meta: 'Order S-1015, December 11, 2026', rows: [['NEO Vortex brushless motor', 'REV-S652', 2, 180], ['SPARK Flex motor controller', 'REV-S159', 2, 180]], totals: [['Shipping', 0], ['Tax', 0], ['Total', 360]], body: 'Thank you for your order. Your receipt is attached.' },
+    form: { type: 'order', vendor: 'REV Robotics', ref: 'S-1015', date: '2026-12-11', items: [it('NEO Vortex brushless motor', 'REV-S652', 2, 90), it('SPARK Flex motor controller', 'REV-S159', 2, 90)], shipping: '0.00', tax: '0.00', total: '360.00', carrier: '', track: '' } },
+  { id: 'e6', day: 'Dec 10', from: 'news@andymark.example', subject: 'Holiday shipping deadlines', status: 'Not an order', why: '', result: 'Nothing saved',
+    src: { body: 'Order by December 18 to receive your parts before the holidays.' },
+    form: { type: 'none', vendor: '', ref: '', date: '', items: [], shipping: '', tax: '', total: '', carrier: '', track: '' } }
+];
+const BADGE = { 'Needs review': 'text-bg-warning', 'Couldn’t read': 'text-bg-danger', 'Read': 'text-bg-primary', 'Corrected': 'text-bg-info', 'Reviewed': 'text-bg-info', 'Not an order': 'text-bg-secondary' };
+const usd = (c) => '$' + (c / 100).toFixed(2).replace(/\B(?=(\d{3})+\.)/g, ',');
+const cents = (s) => Math.round((parseFloat(String(s).replace(/[$,\s]/g, '')) || 0) * 100);
+// Emails belong to the same order when the vendor and order number match, however each email writes them.
+const orderKey = (f) => { const k = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, ''); return k(f.vendor) && k(f.ref) ? k(f.vendor) + '/' + k(f.ref) : ''; };
+const readDate = (s) => s && new Date(s).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+const isTodo = (s) => s === 'Needs review' || s === 'Couldn’t read';
+
+class Component extends DCLogic {
+  state = { forms: {}, done: {} };
+
+  renderVals() {
+    const st = this.state;
+    const isAdmin = this.props.viewer !== 'member';
+    const emails = EMAILS.map((e) => ({ ...e, ...(st.done[e.id] || {}) }));
+    const todo = emails.filter((e) => isTodo(e.status));
+    const go = (id, notice) => this.setState({ open: id, tab: null, editing: false, notice: notice || '' });
+    const row = (e) => ({ ...e, badge: 'badge ' + BADGE[e.status], open: () => go(e.id) });
+    const openId = st.open ?? this.props.openEmail ?? '';
+    const e = emails.find((x) => x.id === openId);
+    const base = e || emails[0];
+    const form = st.forms[base.id] || base.form;
+    const put = (patch) => isAdmin && this.setState((s) => ({ forms: { ...s.forms, [base.id]: { ...(s.forms[base.id] || base.form), ...patch } } }));
+    const set = {};
+    ['type', 'vendor', 'ref', 'date', 'shipping', 'tax', 'total', 'carrier', 'track'].forEach((k) => { set[k] = (ev) => put({ [k]: ev.target.value }); });
+    const putItem = (n, patch) => put({ items: form.items.map((x, j) => (j === n ? { ...x, ...patch } : x)) });
+    const items = form.items.map((x, n) => ({
+      ...x, flagged: !!x.flag, readEach: usd(cents(x.each)), readQtyCls: x.flag ? 'text-end bg-warning-subtle' : 'text-end', qtyCls: x.flag ? 'form-control border-warning bg-warning-subtle' : 'form-control',
+      idName: 'i-name-' + n, idSku: 'i-sku-' + n, idQty: 'i-qty-' + n, idEach: 'i-each-' + n, removeLabel: 'Remove ' + (x.name || 'item ' + (n + 1)),
+      setName: (ev) => putItem(n, { name: ev.target.value }), setSku: (ev) => putItem(n, { sku: ev.target.value }),
+      setQty: (ev) => putItem(n, { qty: ev.target.value, flag: '' }), setEach: (ev) => putItem(n, { each: ev.target.value }),
+      remove: () => put({ items: form.items.filter((_, j) => j !== n) })
+    }));
+    const sum = form.items.reduce((s, x) => s + (parseFloat(x.qty) || 0) * cents(x.each), 0) + cents(form.shipping) + cents(form.tax);
+    const total = cents(form.total);
+    const matches = total > 0 && Math.round(sum) === total;
+    const isOrder = form.type === 'order';
+    const hasPdf = !!base.src.rows;
+    const tab = hasPdf ? st.tab || 'pdf' : 'email';
+    const changed = JSON.stringify(form) !== JSON.stringify(base.form);
+    const settle = (result) => isAdmin && this.setState((s) => ({ done: { ...s.done, [base.id]: { status: 'Reviewed', result, why: '', diff: null } }, open: '', notice: result + '.' }));
+    const comparing = !!base.diff && !st.editing;
+    const mine = form.type === 'none' ? '' : orderKey(form);
+    const related = mine ? emails.filter((x) => x.id !== base.id && orderKey((st.forms[x.id] || x.form)) === mine) : [];
+    const save = () => {
+      if (!isAdmin) return;
+      const status = form.type === 'none' ? 'Not an order' : changed || isTodo(base.status) ? 'Corrected' : base.status;
+      const result = form.type === 'none' ? 'Nothing saved' : isOrder ? (form.ref ? 'Order ' + form.ref + ': ' : (form.vendor || 'Unknown vendor') + ', ') + form.items.length + (form.items.length === 1 ? ' item, ' : ' items, ') + usd(total) : 'Order ' + form.ref + ': added tracking number';
+      this.setState((s) => ({ done: { ...s.done, [base.id]: { status, result, why: '', diff: null, form } }, open: '', notice: 'Saved “' + base.subject + '”.' }));
+    };
+    return {
+      listing: !e, reviewing: !!e, todo: todo.length, form, set, items, save,
+      groups: [{ title: isAdmin ? 'Needs your review' : 'Waiting for an admin', emails: todo.map(row) }, { title: 'Done', emails: emails.filter((x) => !isTodo(x.status)).map(row) }].filter((g) => g.emails.length),
+      hasVendor: form.type !== 'none' && !!form.vendor.trim(), teachLabel: 'Instructions for ' + form.vendor,
+      isAdmin, readOnly: !isAdmin, comparing, showForm: isAdmin && !comparing, showRead: !isAdmin && !comparing,
+      hasItems: isOrder && form.items.some((x) => x.name), hasTotal: isOrder && total > 0,
+      facts: [['This email is', { order: 'An order or receipt', shipping: 'A shipping update', none: 'Not about an order' }[form.type]],
+        ...(form.type === 'none' ? [] : [['Vendor', form.vendor], ['Order number', form.ref], ['Order date', readDate(form.date)]]),
+        ...(form.type === 'shipping' ? [['Carrier', form.carrier], ['Tracking number', form.track]] : []),
+        ...(isOrder ? [['Shipping', form.shipping && usd(cents(form.shipping))], ['Tax', form.tax && usd(cents(form.tax))], ['Receipt total', form.total && usd(total)]] : [])
+      ].map(([label, value]) => ({ label, value: value || 'Not found' })),
+      diff: (base.diff || []).map(([field, now, next]) => ({ field, now, next })),
+      useNew: () => settle('Order ' + base.form.ref + ': updated from this email'), keepOld: () => settle('Order ' + base.form.ref + ': kept as it was'),
+      editByHand: () => isAdmin && this.setState({ editing: true }),
+      hasRelated: related.length > 0, relatedTitle: 'Other emails about order ' + form.ref.replace('#', ''),
+      related: related.map((x) => ({ subject: x.subject, day: x.day, result: x.result, open: () => go(x.id) })),
+      hasNotice: !!st.notice, notice: st.notice || '',
+      cur: { ...base, badge: 'badge ' + BADGE[base.status], hasWhy: !!base.why, why: isAdmin || !base.why ? base.why : base.why.split('. ')[0] + '. An admin needs to check it.', src: { ...base.src, rows: (base.src.rows || []).map(([name, sku, qty, amt]) => ({ name, sku, qty, amount: usd(Math.round(amt * 100)) })), totals: (base.src.totals || []).map(([label, amt]) => ({ label, amount: usd(Math.round(amt * 100)) })) } },
+      tabs: (hasPdf ? [['pdf', 'PDF'], ['email', 'Email']] : [['email', 'Email']]).map(([id, label]) => ({ label, on: id === tab, cls: id === tab ? 'btn btn-primary' : 'btn btn-outline-primary', pick: () => this.setState({ tab: id }) })),
+      showPdf: tab === 'pdf', showEmail: tab === 'email',
+      isOrder, isShipping: form.type === 'shipping', isOrderish: form.type !== 'none',
+      addItem: () => put({ items: [...form.items, { name: '', sku: '', qty: '1', each: '', flag: '' }] }),
+      sumCls: matches ? 'alert alert-success' : 'alert alert-warning',
+      sumText: matches ? 'Adds up to the receipt total, ' + usd(total) + '.' : total ? 'Adds up to ' + usd(Math.round(sum)) + ', but the receipt total is ' + usd(total) + '. That’s off by ' + usd(Math.abs(total - Math.round(sum))) + '.' : 'Enter the receipt total to check the items against it.',
+      saveLabel: isOrder && !matches ? 'Save anyway' : 'Save',
+      back: () => go(''),
+      checked: st.checked ? 'Gmail checked just now' : 'Gmail checked 12 min ago', checkNow: () => this.setState({ checked: true })
+    };
+  }
+}
+</script>
+</body>
+</html>

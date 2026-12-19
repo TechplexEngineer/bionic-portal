@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Orders</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./bootstrap.min.css">
+<link rel="stylesheet" href="./theme-4909.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Oxanium:wght@600&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="bg-body-tertiary min-vh-100">
+
+<header class="bg-primary text-white py-4">
+<div class="container-lg">
+<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+<div class="d-flex flex-wrap align-items-center column-gap-4 row-gap-2">
+<img src="./logo-white.svg" alt="4909 Billerica Bionics" width="143" height="72">
+<h1 class="brand-type h2 mb-0">Bionics orders</h1>
+<nav class="d-flex gap-3" aria-label="Main">
+<a class="link-light fw-semibold py-2" href="Main.dc.html" aria-current="page">Orders</a>
+<a class="link-light text-decoration-none py-2" href="Requests.dc.html">Requests</a>
+<a class="link-light text-decoration-none py-2" href="Emails.dc.html">Emails <sc-if value="{{ isAdmin }}" hint-placeholder-val="{{ true }}"><span class="badge text-bg-warning">3</span></sc-if></a>
+<a class="link-light text-decoration-none py-2" href="Vendors.dc.html">Vendors</a>
+</nav>
+</div>
+<div class="d-flex align-items-center gap-3">
+<span aria-live="polite">{{ checked }}</span>
+<button type="button" class="btn btn-outline-light" onClick="{{ checkNow }}">Check now</button>
+</div>
+</div>
+<label for="q" class="form-label fw-semibold">When did we last order…</label>
+<div class="input-group input-group-lg">
+<input id="q" type="text" class="form-control" autocomplete="off" spellcheck="false" value="{{ q }}" onChange="{{ onQ }}" placeholder="20DP gear">
+<sc-if value="{{ searching }}" hint-placeholder-val="{{ false }}">
+<button type="button" class="btn btn-light border-start" onClick="{{ clear }}">Clear</button>
+</sc-if>
+</div>
+</div>
+</header>
+
+<main class="container-lg py-4">
+
+<sc-if value="{{ searching }}" hint-placeholder-val="{{ false }}">
+<section>
+<h2 class="fs-6 fw-normal text-body-secondary mb-3" aria-live="polite">{{ resultLine }}</h2>
+<div class="card">
+<ol class="list-group list-group-flush">
+<sc-for list="{{ results }}" as="r" hint-placeholder-count="4">
+<li class="list-group-item p-3">
+<div class="row g-3">
+<div class="col-md-8 col-lg-9">
+<h3 class="h5 mb-1"><sc-for list="{{ r.words }}" as="w" hint-placeholder-count="4"><span class="{{ w.cls }}" style="white-space: pre-wrap">{{ w.t }}</span></sc-for></h3>
+<p class="text-body-secondary mb-2">{{ r.sub }}</p>
+<div class="d-flex flex-wrap align-items-center gap-2">
+<span class="text-body-secondary">{{ r.times }}</span>
+<sc-for list="{{ r.history }}" as="h" hint-placeholder-count="2">
+<button type="button" class="btn btn-outline-primary btn-sm" onClick="{{ h.go }}" aria-label="{{ h.aria }}">{{ h.label }}</button>
+</sc-for>
+</div>
+</div>
+<div class="col-md-4 col-lg-3">
+<div class="small text-body-secondary">Last ordered</div>
+<div class="fs-4 fw-semibold lh-sm">{{ r.ago }}</div>
+<div>{{ r.lastLine }}</div>
+</div>
+</div>
+</li>
+</sc-for>
+</ol>
+</div>
+</section>
+</sc-if>
+
+<sc-if value="{{ browsing }}" hint-placeholder-val="{{ true }}">
+<div>
+<div class="nav nav-pills gap-1 mb-4" role="group" aria-label="Filter by status">
+<sc-for list="{{ filters }}" as="f" hint-placeholder-count="5">
+<button type="button" class="{{ f.cls }}" onClick="{{ f.pick }}" aria-pressed="{{ f.on }}">{{ f.label }} <span class="{{ f.badge }}">{{ f.n }}</span></button>
+</sc-for>
+</div>
+
+<sc-for list="{{ groups }}" as="g" hint-placeholder-count="2">
+<section class="card mb-4">
+<h2 class="card-header brand-type h5 mb-0 py-3">{{ g.title }}</h2>
+<div class="list-group list-group-flush">
+<sc-for list="{{ g.orders }}" as="o" hint-placeholder-count="4">
+<article class="list-group-item py-2">
+<div class="row align-items-center gy-2">
+<div class="col-lg-7">
+<button type="button" class="btn border-0 w-100 text-start d-flex align-items-center gap-3 px-0" onClick="{{ o.toggle }}" aria-expanded="{{ o.open }}">
+<svg aria-hidden="true" class="flex-shrink-0" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" style="transform: {{ o.turn }}"><path d="M5 2l5 5-5 5"></path></svg>
+<span class="flex-shrink-0" style="width: 56px">{{ o.date }}</span>
+<span>
+<span class="d-block fw-semibold">{{ o.vendor }}</span>
+<span class="d-block text-body-secondary">{{ o.summary }}</span>
+</span>
+</button>
+</div>
+<div class="col-4 col-lg-1"><span class="{{ o.badge }}">{{ o.status }}</span></div>
+<div class="col-5 col-lg-3 small ps-lg-4">
+<sc-if value="{{ o.hasTrack }}" hint-placeholder-val="{{ true }}"><a class="d-block" href="{{ o.trackUrl }}">{{ o.trackLabel }}</a></sc-if>
+<span class="text-body-secondary">{{ o.trackNote }}</span>
+</div>
+<div class="col-3 col-lg-1 text-end fw-semibold ps-0">{{ o.total }}</div>
+</div>
+<sc-if value="{{ o.open }}" hint-placeholder-val="{{ false }}">
+<div class="pt-2 pb-3">
+<div class="table-responsive border rounded">
+<table class="table table-striped align-middle mb-0" style="width: 100%">
+<thead><tr>
+<th scope="col" style="width: 58%">Item</th>
+<th scope="col" class="text-end" style="width: 10%">Qty</th>
+<th scope="col" class="text-end" style="width: 16%">Each</th>
+<th scope="col" class="text-end" style="width: 16%">Total</th>
+</tr></thead>
+<tbody>
+<sc-for list="{{ o.items }}" as="i" hint-placeholder-count="3">
+<tr>
+<th scope="row" class="fw-normal">{{ i.name }}<span class="d-block small text-body-secondary">{{ i.sku }}</span></th>
+<td class="text-end">{{ i.qty }}</td>
+<td class="text-end">{{ i.each }}</td>
+<td class="text-end">{{ i.total }}</td>
+</tr>
+</sc-for>
+</tbody>
+</table>
+</div>
+<div class="d-flex flex-wrap align-items-center gap-2 mt-3">
+<span class="text-body-secondary me-2">{{ o.ref }}</span>
+<a class="btn btn-outline-secondary btn-sm" href="https://mail.google.com/">Receipt (PDF)</a>
+<sc-if value="{{ isAdmin }}" hint-placeholder-val="{{ true }}"><a class="btn btn-outline-primary btn-sm" href="Emails.dc.html">Correct this order</a></sc-if>
+</div>
+<h3 class="h6 mt-4 mb-2">Emails about this order</h3>
+<ul class="list-unstyled mb-0">
+<sc-for list="{{ o.emails }}" as="m" hint-placeholder-count="3">
+<li class="d-flex gap-3 py-1"><span class="flex-shrink-0" style="width: 56px">{{ m.day }}</span><span><a href="https://mail.google.com/">{{ m.subject }}</a><span class="d-block text-body-secondary">{{ m.did }}</span></span></li>
+</sc-for>
+</ul>
+</div>
+</sc-if>
+</article>
+</sc-for>
+</div>
+</section>
+</sc-for>
+</div>
+</sc-if>
+
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"viewer":{"editor":"enum","options":["admin","member"],"default":"admin"},"startQuery":{"editor":null,"default":""},"openOrder":{"editor":null,"default":"o2"},"$preview":{"width":1280,"height":1820}}'>
+const TODAY = Date.UTC(2026, 11, 18);
+const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const PARTS = {
+  g20: ['20T 20DP spur gear, 1/2" hex bore', 'WCP-S020', 'West Coast Products'],
+  g60: ['60T 20DP spur gear, 1/2" hex bore', 'WCP-S060', 'West Coast Products'],
+  g84: ['84T 20DP aluminum gear, bearing bore', 'am-S084', 'AndyMark'],
+  pin: ['14T 20DP steel pinion gear, 8mm key', 'am-S014', 'AndyMark'],
+  g32: ['32T 32DP gear, 5mm hex bore', 'REV-S032', 'REV Robotics'],
+  bh: ['1/2" hex flanged bearing (10 pack)', 'am-S110', 'AndyMark'],
+  br: ['1.125" OD round flanged bearing', 'WCP-S112', 'West Coast Products'],
+  hex: ['1/2" hex shaft, 36" 7075 aluminum', 'WCP-S036', 'West Coast Products'],
+  krk: ['Kraken X60 brushless motor', 'WCP-S060K', 'West Coast Products'],
+  neo: ['NEO Vortex brushless motor', 'REV-S652', 'REV Robotics'],
+  flex: ['SPARK Flex motor controller', 'REV-S159', 'REV Robotics'],
+  belt: ['HTD 5mm timing belt, 70T x 15mm', 'am-S070', 'AndyMark'],
+  whl: ['4" compliant wheel, 45A durometer', 'am-S045', 'AndyMark'],
+  scr: ['10-32 x 1/2" socket head screw (100 pack)', 'MC-S1032', 'McMaster-Carr'],
+  nut: ['10-32 nylon-insert locknut (100 pack)', 'MC-S1033', 'McMaster-Carr'],
+  pc: ['1/4" polycarbonate sheet, 24" x 48"', 'MC-S2448', 'McMaster-Carr'],
+  wago: ['Wago 221 lever connector, 3-port (50 pack)', 'AMZ-S221', 'Amazon'],
+  wire: ['12 AWG silicone wire, red and black, 25 ft', 'AMZ-S012', 'Amazon'],
+  can: ['CANcoder magnetic encoder', 'CTR-S002', 'CTR Electronics'],
+  jst: ['JST PH 4-pin connector kit', 'DK-S004', 'DigiKey']
+};
+const UPS = ['UPS', '1Z999AA10123456784', 'https://www.ups.com/track?tracknum='];
+const FDX = ['FedEx', '000000000000', 'https://www.fedex.com/fedextrack/?trknbr='];
+const USPS = ['USPS', '9400000000000000000000', 'https://tools.usps.com/go/TrackConfirmAction?tLabels='];
+// id, vendor, date, status, carrier, tracking note, order number, [part, qty, each]
+const ORDERS = [
+  ['o1', 'McMaster-Carr', '2026-12-17', 'Placed', null, 'No tracking number yet', 'S-1017', [['scr', 2, 14.2], ['nut', 2, 6.85], ['pc', 1, 68.4]]],
+  ['o2', 'West Coast Products', '2026-12-14', 'Shipped', UPS, 'In transit, due Mon, Dec 21', 'S-1016', [['g20', 4, 13.99], ['g60', 2, 21.99], ['br', 8, 4.99], ['hex', 2, 24.99]]],
+  ['o3', 'REV Robotics', '2026-12-11', 'Shipped', FDX, 'Out for delivery today', 'S-1015', [['neo', 2, 90], ['flex', 2, 90]]],
+  ['o4', 'DigiKey', '2026-12-02', 'Unknown', null, 'No shipping email found', 'S-1014', [['jst', 1, 18.75]]],
+  ['o5', 'AndyMark', '2026-11-16', 'Delivered', UPS, 'Delivered Nov 20', 'S-1013', [['pin', 4, 12], ['bh', 2, 32], ['whl', 6, 13]]],
+  ['o6', 'Amazon', '2026-11-08', 'Delivered', USPS, 'Delivered Nov 11', 'S-1012', [['wago', 1, 24.99], ['wire', 2, 19.99]]],
+  ['o7', 'West Coast Products', '2026-10-14', 'Delivered', UPS, 'Delivered Oct 19', 'S-1011', [['krk', 4, 217.99], ['g20', 2, 13.99]]],
+  ['o8', 'CTR Electronics', '2026-09-22', 'Delivered', USPS, 'Delivered Sep 26', 'S-1010', [['can', 4, 89.99]]],
+  ['o9', 'AndyMark', '2026-02-09', 'Delivered', UPS, 'Delivered Feb 12', 'S-1009', [['g84', 2, 38], ['belt', 4, 15], ['bh', 1, 32]]],
+  ['o10', 'REV Robotics', '2026-01-20', 'Delivered', FDX, 'Delivered Jan 24', 'S-1008', [['g32', 4, 9.5], ['neo', 1, 90]]]
+].map(([id, vendor, d, status, carrier, note, ref, lines]) => ({ id, vendor, t: Date.parse(d), status, carrier, note, ref, lines }));
+
+// date, subject, what the email changed on the order
+const MAIL = {
+  o1: [['Dec 17', 'Receipt for order S-1017', 'Created the order']],
+  o2: [['Dec 14', 'Order confirmation S-1016', 'Created the order with 4 items'], ['Dec 15', 'Payment receipt for #S-1016', 'Nothing new'], ['Dec 16', 'Your order S-1016 has shipped', 'Added the UPS tracking number']],
+  o3: [['Dec 11', 'REV Robotics order S-1015', 'Created the order with 2 items, corrected by you'], ['Dec 17', 'Updated invoice for order S-1015', 'Waiting for your review: quantity and total changed']]
+};
+const money = (n) => '$' + n.toFixed(2).replace(/\B(?=(\d{3})+\.)/g, ',');
+const day = (t) => { const d = new Date(t); return MON[d.getUTCMonth()] + ' ' + d.getUTCDate(); };
+const ago = (t) => {
+  const n = Math.round((TODAY - t) / 864e5);
+  if (n < 1) return 'Today';
+  if (n === 1) return 'Yesterday';
+  if (n < 14) return n + ' days ago';
+  if (n < 60) return Math.round(n / 7) + ' weeks ago';
+  return Math.round(n / 30.4) + ' months ago';
+};
+const norm = (s) => s.toLowerCase().replace(/(\d)\s*-?\s*(tooth|teeth)\b/g, '$1t').replace(/(\d)\s+(dp|t|mm|awg)\b/g, '$1$2').replace(/[^a-z0-9./]+/g, ' ').trim();
+const edits = (a, b) => {
+  const m = [];
+  for (let i = 0; i <= a.length; i++) {
+    m[i] = [i];
+    for (let j = 1; j <= b.length; j++) {
+      if (!i) { m[0][j] = j; continue; }
+      m[i][j] = Math.min(m[i - 1][j] + 1, m[i][j - 1] + 1, m[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) m[i][j] = Math.min(m[i][j], m[i - 2][j - 2] + 1);
+    }
+  }
+  return m[a.length][b.length];
+};
+const sim = (q, w) => {
+  if (!q || !w) return 0;
+  if (q === w || q + 's' === w || w + 's' === q) return 1;
+  if (w.startsWith(q)) return 0.88;
+  if (q.length > 2 && w.includes(q)) return 0.75;
+  if (/\d/.test(q + w) || q.length < 3) return 0;
+  const s = 1 - edits(q, w) / Math.max(q.length, w.length);
+  return s >= 0.6 ? s * 0.9 : 0;
+};
+
+class Component extends DCLogic {
+  state = { filter: 'All' };
+
+  search(q) {
+    const toks = norm(q).split(' ').filter(Boolean);
+    if (!toks.length) return [];
+    const out = [];
+    for (const key of Object.keys(PARTS)) {
+      const [name, sku, vendor] = PARTS[key];
+      const hist = ORDERS.filter((o) => o.lines.some((l) => l[0] === key));
+      const hay = norm(name + ' ' + sku + ' ' + vendor).split(' ');
+      const score = toks.reduce((s, t) => s + Math.max(...hay.map((w) => sim(t, w))), 0) / toks.length;
+      if (score < 0.5) continue;
+      const line = (o) => o.lines.find((l) => l[0] === key);
+      const last = hist[0];
+      out.push({
+        score, t: last.t, sub: vendor + ', ' + sku, ago: ago(last.t),
+        words: name.replace(/(\d) (dp|mm|awg)\b/gi, '$1\u00a0$2').split(/([\s,]+)/).map((t) => ({
+          t, cls: norm(t) && toks.some((k) => norm(t).split(' ').some((w) => sim(k, w) >= 0.6)) ? 'mark px-0' : ''
+        })),
+        lastLine: day(last.t) + ', ' + line(last)[1] + ' at ' + money(line(last)[2]),
+        times: hist.length === 1 ? 'Ordered once:' : 'Ordered ' + hist.length + ' times:',
+        history: hist.map((o) => ({
+          label: day(o.t) + ' (' + line(o)[1] + ')', aria: 'Open the ' + day(o.t) + ' order, quantity ' + line(o)[1],
+          go: () => this.setState({ q: '', filter: 'All', open: o.id })
+        }))
+      });
+    }
+    out.sort((a, b) => b.score - a.score || b.t - a.t);
+    return out;
+  }
+
+  renderVals() {
+    const q = this.state.q ?? this.props.startQuery ?? '';
+    const openId = this.state.open ?? this.props.openOrder ?? 'o2';
+    const filter = this.state.filter;
+    const isAdmin = this.props.viewer !== 'member';
+    const searching = q.trim().length > 0;
+    const results = searching ? this.search(q) : [];
+    const BADGE = { Placed: 'text-bg-warning', Shipped: 'text-bg-info', Delivered: 'text-bg-primary', Unknown: 'text-bg-secondary' };
+    const view = (o) => {
+      const names = o.lines.map((l) => PARTS[l[0]][0]);
+      const open = o.id === openId;
+      return {
+        vendor: o.vendor, status: o.status, date: day(o.t), open, badge: 'badge ' + BADGE[o.status], ref: 'Order ' + o.ref,
+        turn: open ? 'rotate(90deg)' : 'none',
+        summary: names[0] + (names.length > 1 ? ' + ' + (names.length - 1) + ' more' : ''),
+        hasTrack: !!o.carrier, trackNote: o.note,
+        trackUrl: o.carrier ? o.carrier[2] + o.carrier[1] : '',
+        trackLabel: o.carrier ? o.carrier[0] + ' …' + o.carrier[1].slice(-6) : '',
+        total: money(o.lines.reduce((s, l) => s + l[1] * l[2], 0)),
+        items: o.lines.map((l) => ({ name: PARTS[l[0]][0], sku: PARTS[l[0]][1], qty: l[1], each: money(l[2]), total: money(l[1] * l[2]) })),
+        emails: (MAIL[o.id] || [[day(o.t), 'Order confirmation ' + o.ref, 'Created the order']]).map(([d, subject, did]) => ({ day: d, subject, did: isAdmin ? did : did.replace('corrected by you', 'corrected by an admin').replace('your review', 'an admin') })),
+        toggle: () => this.setState({ open: open ? '' : o.id })
+      };
+    };
+    const shown = ORDERS.filter((o) => filter === 'All' || o.status === filter);
+    const groups = [
+      { title: 'Not here yet', orders: shown.filter((o) => o.status !== 'Delivered').map(view) },
+      { title: 'Delivered', orders: shown.filter((o) => o.status === 'Delivered').map(view) }
+    ].filter((g) => g.orders.length);
+    return {
+      isAdmin, q, searching, browsing: !searching, results, groups,
+      onQ: (e) => this.setState({ q: e.target.value }),
+      clear: () => this.setState({ q: '' }),
+      checked: this.state.checked ? 'Gmail checked just now' : 'Gmail checked 12 min ago',
+      checkNow: () => this.setState({ checked: true }),
+      resultLine: results.length ? results.length + (results.length === 1 ? ' part' : ' parts') + ', closest match first' : 'Nothing like “' + q.trim() + '” in the order history',
+      filters: ['All', 'Placed', 'Shipped', 'Delivered', 'Unknown'].map((name) => {
+        const on = name === filter;
+        const n = name === 'All' ? ORDERS.length : ORDERS.filter((o) => o.status === name).length;
+        return { label: name, n, on, cls: on ? 'nav-link active' : 'nav-link', badge: on ? 'badge text-bg-light ms-1' : 'badge text-bg-secondary ms-1', pick: () => this.setState({ filter: name }) };
+      })
+    };
+  }
+}
+</script>
+</body>
+</html>
