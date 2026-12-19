@@ -8,7 +8,8 @@ import {
 	GmailError,
 	getConnection,
 	openGmail,
-	saveConnection
+	saveConnection,
+	tokenKeyIsValid
 } from "./gmail";
 import { open } from "./secretBox";
 
@@ -199,5 +200,105 @@ describe("openGmail", () => {
 				.map((c) => c.charCodeAt(0))
 		]);
 		expect(calls[1].url.pathname).toBe("/gmail/v1/users/me/messages/m1/attachments/att1");
+	});
+});
+
+describe("failure handling", () => {
+	const tokenOk = (url: URL) => url.pathname === "/token";
+
+	it("turns a rejected fetch into a temporary GmailError", async () => {
+		const db = await connected();
+		const boom = (async () => {
+			throw new TypeError("network SECRET-DETAIL");
+		}) as unknown as typeof fetch;
+		const gmail = await openGmail(db, env, boom);
+		const err = await gmail!.listOrderMessageIds().catch((e) => e);
+		expect(err).toBeInstanceOf(GmailError);
+		expect(err.kind).toBe("temporary");
+		expect(err.message).not.toContain("SECRET-DETAIL");
+		const ex = await exchangeCode(
+			{ clientId: "c", clientSecret: "s", redirectUri: "r", code: "c" },
+			boom
+		).catch((e) => e);
+		expect(ex).toBeInstanceOf(GmailError);
+	});
+
+	it("turns unreadable or oddly shaped successful replies into temporary errors", async () => {
+		const bad = async (
+			handler: Handler,
+			call: (g: NonNullable<Awaited<ReturnType<typeof openGmail>>>) => Promise<unknown>
+		) => {
+			const db = await connected();
+			const { fn } = fakeFetch((url, init) =>
+				tokenOk(url) ? json({ access_token: "a" }) : handler(url, init)
+			);
+			const err = (await call((await openGmail(db, env, fn))!).catch((e) => e)) as GmailError;
+			expect(err).toBeInstanceOf(GmailError);
+			expect(err.kind).toBe("temporary");
+		};
+		const html = () => new Response("<html>oops</html>", { status: 200 });
+		await bad(html, (g) => g.listOrderMessageIds());
+		await bad(
+			() => json({ labels: "nope" }),
+			(g) => g.listOrderMessageIds()
+		);
+		await bad(
+			(url) =>
+				url.pathname.endsWith("/labels")
+					? json({ labels: [{ id: "L", name: "orders" }] })
+					: json({ messages: "nope" }),
+			(g) => g.listOrderMessageIds()
+		);
+		await bad(
+			(url) =>
+				url.pathname.endsWith("/labels") ? json({ labels: [{ id: "L", name: "orders" }] }) : html(),
+			(g) => g.listOrderMessageIds()
+		);
+		await bad(html, (g) => g.getMessage("m1"));
+		await bad(
+			() => json({ nothing: true }),
+			(g) => g.getMessage("m1")
+		);
+		await bad(html, (g) => g.getAttachment("m1", "a"));
+	});
+
+	it("fails with temporary when the access token is rejected twice", async () => {
+		const db = await connected();
+		const { fn, calls } = fakeFetch((url) =>
+			tokenOk(url) ? json({ access_token: "a" }) : json({}, 401)
+		);
+		const err = await (await openGmail(db, env, fn))!.getMessage("m1").catch((e) => e);
+		expect(err).toBeInstanceOf(GmailError);
+		expect(err.kind).toBe("temporary");
+		expect(calls.filter((c) => c.url.pathname === "/token")).toHaveLength(2);
+	});
+
+	it("asks for a reconnect and flags the connection when the key cannot open the token", async () => {
+		const db = await connected();
+		const otherKey = btoa(String.fromCharCode(...new Array(32).fill(9)));
+		const { fn, calls } = fakeFetch(() => json({ access_token: "a" }));
+		const gmail = await openGmail(db, { ...env, ORDERS_TOKEN_KEY: otherKey }, fn);
+		const err = await gmail!.getMessage("m1").catch((e) => e);
+		expect(err.kind).toBe("reconnect");
+		expect(calls).toHaveLength(0);
+		expect((await getConnection(db))!.needsReconnect).toBe(true);
+	});
+
+	it("does not overwrite a reconnection that happened during the refresh", async () => {
+		const db = await connected("OLD-TOKEN");
+		const { fn } = fakeFetch(async () => {
+			await saveConnection(db, { refreshToken: "NEW-TOKEN", email: "new@example.org" }, KEY);
+			return json({ error: "invalid_grant" }, 400);
+		});
+		const err = await (await openGmail(db, env, fn))!.getMessage("m1").catch((e) => e);
+		expect(err.kind).toBe("reconnect");
+		expect(await getConnection(db)).toEqual({ email: "new@example.org", needsReconnect: false });
+	});
+
+	it("accepts only a 32-byte base64 token key", () => {
+		expect(tokenKeyIsValid(KEY)).toBe(true);
+		expect(tokenKeyIsValid("short")).toBe(false);
+		expect(tokenKeyIsValid("!!!notbase64!!!")).toBe(false);
+		expect(tokenKeyIsValid(btoa("x".repeat(31)))).toBe(false);
 	});
 });

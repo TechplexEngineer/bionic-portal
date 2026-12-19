@@ -83,6 +83,13 @@ describe("GET /oauth/gmail", () => {
 		expect((await outcome(() => start(makeEvent({ user: null }).event))).status).toBe(401);
 	});
 
+	it("treats a malformed token key as not configured", async () => {
+		const { event, jar } = makeEvent({ env: { ...fullEnv, ORDERS_TOKEN_KEY: "not-a-key" } });
+		const res = await outcome(() => start(event));
+		expect(res.location).toBe("/orders/emails?gmail=setup");
+		expect(jar.has("orders_gmail_state")).toBe(false);
+	});
+
 	it("sends the admin to setup when settings are missing", async () => {
 		const { event, jar } = makeEvent({ env: { GOOGLE_CLIENT_ID: "cid" } });
 		const res = await outcome(() => start(event));

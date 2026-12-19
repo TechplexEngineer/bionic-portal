@@ -1,13 +1,17 @@
 import { redirect } from "@sveltejs/kit";
 import { requireOrdersAdmin } from "$lib/server/orders/access";
-import { consentUrl } from "$lib/server/orders/gmail";
+import { consentUrl, tokenKeyIsValid } from "$lib/server/orders/gmail";
 import type { RequestHandler } from "./$types";
 
 export const GET: RequestHandler = async ({ locals, platform, url, cookies }) => {
 	requireOrdersAdmin(locals);
 
 	const env = platform?.env;
-	if (!env?.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET || !env.ORDERS_TOKEN_KEY) {
+	if (
+		!env?.GOOGLE_CLIENT_ID ||
+		!env.GOOGLE_CLIENT_SECRET ||
+		!tokenKeyIsValid(env.ORDERS_TOKEN_KEY)
+	) {
 		console.error("Gmail sign-in is not configured.");
 		redirect(302, "/orders/emails?gmail=setup");
 	}

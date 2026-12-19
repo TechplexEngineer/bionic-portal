@@ -1,6 +1,6 @@
 import { redirect } from "@sveltejs/kit";
 import { requireOrdersAdmin } from "$lib/server/orders/access";
-import { exchangeCode, saveConnection } from "$lib/server/orders/gmail";
+import { exchangeCode, saveConnection, tokenKeyIsValid } from "$lib/server/orders/gmail";
 import type { RequestHandler } from "./$types";
 
 const COOKIE = "orders_gmail_state";
@@ -30,7 +30,7 @@ export const GET: RequestHandler = async ({ locals, platform, url, cookies, fetc
 		!url.searchParams.get("error") &&
 		env?.GOOGLE_CLIENT_ID &&
 		env.GOOGLE_CLIENT_SECRET &&
-		env.ORDERS_TOKEN_KEY
+		tokenKeyIsValid(env.ORDERS_TOKEN_KEY)
 	) {
 		try {
 			const connection = await exchangeCode(
@@ -42,7 +42,7 @@ export const GET: RequestHandler = async ({ locals, platform, url, cookies, fetc
 				},
 				fetch
 			);
-			await saveConnection(locals.db, connection, env.ORDERS_TOKEN_KEY);
+			await saveConnection(locals.db, connection, env.ORDERS_TOKEN_KEY!);
 			connected = true;
 		} catch (e) {
 			console.error("Gmail connection failed.", e instanceof Error ? e.name : "error");
