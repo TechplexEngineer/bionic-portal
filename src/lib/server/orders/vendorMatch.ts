@@ -13,7 +13,9 @@ export const parseSources = (text: string): string[] =>
 /** The bare address out of `Name <a@b.com>` or `a@b.com`, lowercase. Null when there is none. */
 const bareAddress = (text: string): string | null => {
 	const m = text.match(/([^\s<>"',;()]+@[^\s<>"',;()]+)/);
-	return m ? m[1].toLowerCase().replace(/[.]+$/, "") : null;
+	if (!m) return null;
+	const addr = m[1].toLowerCase().replace(/[.]+$/, "");
+	return addr.split("@").length === 2 ? addr : null;
 };
 
 /**

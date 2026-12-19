@@ -63,6 +63,7 @@ const answerSchema = z.object({
 						sku: loose,
 						quantity: loose,
 						unit_price: loose,
+						line_total: loose,
 						unclear: loose
 					})
 				)
@@ -105,7 +106,12 @@ const toDate = (s: string): string | null => {
 };
 
 const toQty = (s: string): number | null => {
-	const t = s.trim().replace(/,/g, "");
+	const t = s
+		.trim()
+		.replace(/^x\s*/i, "")
+		.replace(/\s*(ea|each|pcs?|pieces?|units?)\.?$/i, "")
+		.replace(/,/g, "")
+		.replace(/\.0+$/, "");
 	if (!/^\d+$/.test(t)) return null;
 	const n = Number(t);
 	return Number.isSafeInteger(n) && n > 0 ? n : null;
@@ -118,11 +124,17 @@ const toReadings = (answer: z.infer<typeof answerSchema>): Reading[] => {
 	for (const o of answer.orders) {
 		const items: ReadingItem[] = [];
 		for (const i of o.items) {
+			const qty = toQty(i.quantity);
+			let unitCents = money(i.unit_price);
+			const lineCents = money(i.line_total);
+			if (unitCents == null && qty != null && lineCents != null) {
+				unitCents = Number((lineCents / qty).toFixed(4));
+			}
 			const item = {
 				name: i.name.trim().slice(0, 300),
 				sku: i.sku.trim().slice(0, 100),
-				qty: toQty(i.quantity),
-				unitCents: money(i.unit_price),
+				qty,
+				unitCents,
 				flag: i.unclear.trim()
 			};
 			if (item.name || item.sku) items.push(item);
@@ -192,10 +204,35 @@ const parseJsonText = (s: string): unknown => {
 
 /** The model's answer from any of the reply shapes, as parsed JSON (or undefined). */
 const extractPayload = (reply: any): unknown => {
+	if (reply?.choices?.[0]?.finish_reason === "length") return undefined; // cut off
 	const raw = reply?.response ?? reply?.choices?.[0]?.message?.content;
 	if (typeof raw === "string") return parseJsonText(raw);
 	return raw ?? undefined;
 };
+
+type Messages = ReturnType<typeof buildMessages>;
+
+const llamaRequest = (messages: Messages) => ({
+	messages,
+	response_format: { type: "json_schema", json_schema: READING_SCHEMA },
+	max_tokens: 8192,
+	temperature: 0
+});
+
+const gemmaRequest = (messages: Messages) => ({
+	messages,
+	response_format: {
+		type: "json_schema",
+		json_schema: { name: "orders", schema: READING_SCHEMA, strict: true }
+	},
+	max_completion_tokens: 8192,
+	chat_template_kwargs: { enable_thinking: false },
+	temperature: 0
+});
+
+/** Each model family takes its own request shape; an unknown override model gets the Gemma one. */
+const buildRequest = (model: string, messages: Messages) =>
+	/llama/i.test(model) ? llamaRequest(messages) : gemmaRequest(messages);
 
 const JSON_MODE = /JSON Mode couldn't be met/i;
 
@@ -210,12 +247,7 @@ export const readEmail = async (
 	for (const model of models) {
 		let reply: unknown;
 		try {
-			reply = await ai.run(model, {
-				messages,
-				response_format: { type: "json_schema", json_schema: READING_SCHEMA },
-				max_tokens: 4096,
-				temperature: 0
-			});
+			reply = await ai.run(model, buildRequest(model, messages));
 		} catch (e) {
 			const message = e instanceof Error ? e.message : String(e);
 			if (!JSON_MODE.test(message)) threw = message;

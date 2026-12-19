@@ -40,6 +40,7 @@ describe("matchVendorByAddress", () => {
 	it("reads a display-name address", () => {
 		expect(matchVendorByAddress('"AndyMark" <sales@andymark.com>', vendors)?.id).toBe("am");
 		expect(matchVendorByAddress("nonsense", vendors)).toBeNull();
+		expect(matchVendorByAddress("a@evil.com@andymark.com", vendors)).toBeNull();
 	});
 
 	it("prefers a full-address match over a domain match", () => {

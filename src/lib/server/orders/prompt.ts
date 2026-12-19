@@ -34,9 +34,10 @@ export const READING_SCHEMA = {
 								sku: text,
 								quantity: text,
 								unit_price: text,
+								line_total: text,
 								unclear: text
 							},
-							required: ["name", "sku", "quantity", "unit_price", "unclear"],
+							required: ["name", "sku", "quantity", "unit_price", "line_total", "unclear"],
 							additionalProperties: false
 						}
 					},
@@ -96,7 +97,8 @@ ONE ENTRY PER ORDER NUMBER
 ITEMS
 - name: the product name as printed. sku: the vendor's part or model number as printed.
 - quantity: the number of units ordered, as a whole number. It is not the number of pieces inside a pack. "Pack of 10, qty 2" means quantity 2. If only the pack size is shown, leave quantity blank and explain it in unclear.
-- unit_price: the price of one unit after any discount on that line, exactly as printed with its currency mark (for example "$12.50" or "$0.1234"). If only a line total is printed and the quantity is clear, you may leave unit_price blank rather than divide; do not do arithmetic to fill a field.
+- unit_price: the price of one unit after any discount on that line, exactly as printed with its currency mark (for example "$12.50" or "$0.1234"). If the email prints only a line total, leave unit_price blank. Never divide or multiply yourself.
+- line_total: the amount printed for the whole line (after any line discount), exactly as printed. Leave it blank when the line has no total.
 - unclear: a short sentence about what you are not sure of for that item (for example "price may be for a pack of 5" or "quantity cut off"). Leave it blank when you are sure.
 - Do not list shipping, tax, discounts, gift wrap or "subtotal" lines as items.
 
@@ -108,7 +110,7 @@ NEVER GUESS
 If a value is not clearly in the email, leave it as an empty string. A blank is always better than a guess. Do not copy a value from a different order or from an earlier part of a thread.`;
 
 /** Markers inside the data must not be able to close the block early. */
-const clean = (s: string): string => s.replace(/<<<|>>>/g, "");
+const clean = (s: string): string => s.replace(/<{2,}/g, "‹").replace(/>{2,}/g, "›");
 const cap = (s: string, n: number): string => (s.length > n ? s.slice(0, Math.max(0, n)) : s);
 
 export const buildMessages = (
