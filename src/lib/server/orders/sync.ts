@@ -20,13 +20,13 @@ import {
 	type GmailMessage,
 	type ParsedMessage
 } from "./gmailMessage";
-import { pdfToText, readEmail, type ReaderAi } from "./reader";
+import { isQuotaError, pdfToText, readEmail, type ReaderAi } from "./reader";
 import { vendorNameKey, type Vendor } from "./store";
-import { forwardedSender, matchVendorByAddress } from "./vendorMatch";
+import { bareAddress, forwardedSender, matchVendorByAddress } from "./vendorMatch";
 
 export type SyncEnv = GmailEnv & {
 	AI?: Pick<ReaderAi, "run" | "toMarkdown">;
-	FORMS_BUCKET: Pick<R2Bucket, "put" | "get" | "delete">;
+	FORMS_BUCKET: Pick<R2Bucket, "put" | "get">;
 	EASYPOST_API_KEY?: string;
 	ORDERS_AI_MODEL?: string;
 };
@@ -58,6 +58,10 @@ const MAX_FAILED = 10;
 const MAX_TRIES = 5;
 const CLAIM_MS = 10 * 60_000;
 const FETCH_TIMEOUT_MS = 30_000;
+/** Two reads by two models still end within the claim. */
+const AI_TIMEOUT_MS = 90_000;
+/** How long each stage may go on starting emails. */
+const STAGE_MS = 4 * 60_000;
 /** Keeps a row well under D1's 2 MB limit; the AI is sent far less. */
 const MAX_TEXT_CHARS = 200_000;
 
@@ -75,6 +79,24 @@ const withTimeout = (fetchFn: typeof fetch): typeof fetch =>
 			...init,
 			signal: init?.signal ?? AbortSignal.timeout(FETCH_TIMEOUT_MS)
 		})) as typeof fetch;
+
+async function within<T>(ms: number, work: Promise<T>): Promise<T> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const late = new Promise<never>((_, reject) => {
+		timer = setTimeout(() => reject(new Error("The AI took too long.")), ms);
+	});
+	try {
+		return await Promise.race([work, late]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+type Ai = Pick<ReaderAi, "run" | "toMarkdown">;
+const withAiTimeout = (ai: Ai): Ai => ({
+	run: (model, input) => within(AI_TIMEOUT_MS, ai.run(model, input)),
+	toMarkdown: (input) => within(AI_TIMEOUT_MS, ai.toMarkdown(input))
+});
 
 async function readValue(db: DbInstance, key: string): Promise<string | null> {
 	const [row] = await db
@@ -115,8 +137,21 @@ async function readTries(db: DbInstance): Promise<Map<string, number>> {
 	}
 }
 
-const senderAddress = (from: string) =>
-	(from.match(/<([^<>\s]+@[^<>\s]+)>\s*$/)?.[1] ?? from).trim().toLowerCase();
+/** The app can't make sense of the message itself, so trying again won't help. */
+class UnparseableError extends Error {
+	constructor() {
+		super("The message could not be parsed.");
+		this.name = "UnparseableError";
+	}
+}
+
+function parse(message: GmailMessage): ParsedMessage {
+	try {
+		return parseMessage(message);
+	} catch {
+		throw new UnparseableError();
+	}
+}
 
 async function bodyText(gmail: GmailClient, parsed: ParsedMessage): Promise<string> {
 	if (parsed.bodyText) return parsed.bodyText;
@@ -127,15 +162,19 @@ async function bodyText(gmail: GmailClient, parsed: ParsedMessage): Promise<stri
 	return text || (html ? htmlToText(await load(html)) : "");
 }
 
-/** Copies one attachment to R2. A failure is tried once more, then left: the email matters more. */
+/**
+ * Copies one attachment to R2. A failure is tried once more, then fails the message so the next run
+ * tries again; on the last try it returns false, because the email matters more.
+ */
 async function copyAttachment(
 	deps: SyncDeps,
 	gmail: GmailClient,
 	gmailId: string,
 	file: ParsedMessage["attachments"][number],
-	r2Key: string
+	r2Key: string,
+	lastTry: boolean
 ): Promise<boolean> {
-	for (let attempt = 1; attempt <= 2; attempt++) {
+	for (let attempt = 1; ; attempt++) {
 		try {
 			const bytes = file.attachmentId
 				? await gmail.getAttachment(gmailId, file.attachmentId)
@@ -148,18 +187,20 @@ async function copyAttachment(
 			// The whole message is stored after Gmail is connected again.
 			if (e instanceof GmailError && e.kind === "reconnect") throw e;
 			logFailure("An order email attachment could not be stored.", e);
+			if (attempt < 2) continue;
+			if (!lastTry) throw e;
+			return false;
 		}
 	}
-	return false;
 }
 
-async function isStored(db: DbInstance, gmailId: string): Promise<boolean> {
+async function storedId(db: DbInstance, gmailId: string): Promise<string | null> {
 	const rows = await db
 		.select({ id: orderEmails.id })
 		.from(orderEmails)
 		.where(eq(orderEmails.gmailId, gmailId))
 		.limit(1);
-	return rows.length > 0;
+	return rows[0]?.id ?? null;
 }
 
 /** False when another run stored this message first. */
@@ -167,21 +208,20 @@ async function storeMessage(
 	deps: SyncDeps,
 	gmail: GmailClient,
 	gmailId: string,
-	message: GmailMessage
+	message: GmailMessage,
+	lastTry: boolean
 ): Promise<boolean> {
 	const { db } = deps;
-	const parsed = parseMessage({ ...message, id: gmailId });
+	const parsed = parse({ ...message, id: gmailId });
 	const body = await bodyText(gmail, parsed);
 	const emailId = crypto.randomUUID();
 	const files: (typeof orderEmailAttachments.$inferInsert)[] = [];
-	const keys: string[] = [];
-	for (const file of parsed.attachments) {
-		const id = crypto.randomUUID();
-		const r2Key = `orders/${emailId}/${id}`;
-		// The row is kept without its file, so a PDF that is missing is not mistaken for no PDF.
-		if (await copyAttachment(deps, gmail, gmailId, file, r2Key)) keys.push(r2Key);
+	for (const [n, file] of parsed.attachments.entries()) {
+		// The same key on every try, so a retry or an overlapping run writes the same file again.
+		const r2Key = `orders/${gmailId}/${n}`;
+		// The row is kept even without its file, so a missing PDF is not mistaken for no PDF.
+		await copyAttachment(deps, gmail, gmailId, file, r2Key, lastTry);
 		files.push({
-			id,
 			emailId,
 			filename: file.filename,
 			contentType: file.contentType,
@@ -195,7 +235,7 @@ async function storeMessage(
 			db.insert(orderEmails).values({
 				id: emailId,
 				gmailId,
-				fromAddress: senderAddress(parsed.from),
+				fromAddress: bareAddress(parsed.from) ?? parsed.from.trim(),
 				subject: parsed.subject,
 				receivedAt: parsed.receivedAt,
 				bodyText: body.slice(0, MAX_TEXT_CHARS),
@@ -205,9 +245,10 @@ async function storeMessage(
 		]);
 		return true;
 	} catch (e) {
-		if (keys.length) await deps.env.FORMS_BUCKET.delete(keys);
-		if (await isStored(db, gmailId)) return false;
-		throw e;
+		// Stored after all: by another run, or by this one when only the reply was lost.
+		const stored = await storedId(db, gmailId);
+		if (!stored) throw e;
+		return stored === emailId;
 	}
 }
 
@@ -258,31 +299,33 @@ async function storeNew(
 	unseen.sort((a, b) => triesOf(a) - triesOf(b));
 	progress.unstored = unseen.length;
 
+	const stopAt = currentTime(deps).getTime() + STAGE_MS;
 	let failed = 0;
 	for (const id of unseen) {
 		if (progress.found >= MAX_STORED || failed >= MAX_FAILED) break;
+		if (currentTime(deps).getTime() >= stopAt) break;
 		try {
 			let stored: boolean;
 			if (triesOf(id) >= MAX_TRIES) stored = await storeUnopened(deps, id);
 			else {
-				let message: GmailMessage;
-				try {
-					message = await gmail.getMessage(id);
-				} catch (e) {
-					// Gmail being down never makes the app give up on a message.
-					tries.set(id, Math.min(triesOf(id) + 1, MAX_TRIES - 1));
-					throw e;
-				}
 				// Counted first: a message that gets the Worker killed leaves no error to catch.
 				tries.set(id, triesOf(id) + 1);
 				await saveTries();
-				stored = await storeMessage(deps, gmail, id, message);
+				const message = await gmail.getMessage(id);
+				stored = await storeMessage(deps, gmail, id, message, triesOf(id) >= MAX_TRIES);
 			}
 			tries.delete(id);
 			progress.unstored--;
 			if (stored) progress.found++;
 		} catch (e) {
-			if (e instanceof GmailError && e.kind === "reconnect") throw e;
+			// Gmail or storage being down never makes the app give up on a message.
+			if (!(e instanceof UnparseableError)) {
+				tries.set(id, Math.min(triesOf(id), MAX_TRIES - 1));
+			}
+			if (e instanceof GmailError && e.kind === "reconnect") {
+				await saveTries();
+				throw e;
+			}
 			failed++;
 			logFailure("An order email could not be stored.", e);
 		}
@@ -324,6 +367,12 @@ const PDF_MISSING = couldNotRead(
 	"The app couldn’t save the attached PDF. Find the email in Gmail and enter the order by hand.",
 	"The PDF wasn’t saved"
 );
+const PDF_FAILED = couldNotRead(
+	"The app couldn’t open the attached PDF. Enter the order from the PDF.",
+	"The PDF couldn’t be opened"
+);
+const BODY_ONLY =
+	"The attached PDF couldn’t be read, so these details come from the email’s text alone. Check them against the PDF.";
 const NO_TEXT = couldNotRead(
 	"This email has no text the app can read. Enter the order by hand.",
 	"No text found"
@@ -337,14 +386,14 @@ const claimIsFree = (now: Date) =>
 	or(isNull(orderEmails.claimedAt), lt(orderEmails.claimedAt, new Date(now.getTime() - CLAIM_MS)));
 
 /** The text of each PDF, saved after the first time, and why a PDF gave none. */
-async function readPdfs(deps: SyncDeps, ai: Pick<ReaderAi, "toMarkdown">, emailId: string) {
+async function readPdfs(deps: SyncDeps, ai: Ai, email: Email) {
 	const { db, env } = deps;
 	const pdfs = await db
 		.select()
 		.from(orderEmailAttachments)
 		.where(
 			and(
-				eq(orderEmailAttachments.emailId, emailId),
+				eq(orderEmailAttachments.emailId, email.id),
 				eq(orderEmailAttachments.contentType, "application/pdf")
 			)
 		);
@@ -358,10 +407,19 @@ async function readPdfs(deps: SyncDeps, ai: Pick<ReaderAi, "toMarkdown">, emailI
 				problem = PDF_MISSING;
 				continue;
 			}
-			const converted = await pdfToText(ai, {
-				name: pdf.filename,
-				bytes: await file.arrayBuffer()
-			});
+			let converted: string | null;
+			try {
+				converted = await pdfToText(ai, {
+					name: pdf.filename,
+					bytes: await file.arrayBuffer()
+				});
+			} catch (e) {
+				if (isQuotaError(e)) throw new QuotaError();
+				if (email.attempts < MAX_TRIES) throw e;
+				logFailure("An order email's PDF could not be converted.", e);
+				problem = PDF_FAILED;
+				continue;
+			}
 			text = (converted ?? "").slice(0, MAX_TEXT_CHARS);
 			await db
 				.update(orderEmailAttachments)
@@ -382,15 +440,23 @@ async function vendorSender(db: DbInstance, email: Email, forwarded: string | nu
 	return own && domain(address) === own ? "" : address;
 }
 
+/** The AI's limit is used up: nothing is wrong with the email, and the next one would fail too. */
+class QuotaError extends Error {
+	constructor() {
+		super("The AI has reached its usage limit.");
+		this.name = "QuotaError";
+	}
+}
+
 /** Reads a claimed email and applies it. Throws for a temporary failure; null when the claim was lost. */
 async function readClaimed(
 	deps: SyncDeps,
-	ai: Pick<ReaderAi, "run" | "toMarkdown">,
+	ai: Ai,
 	email: Email,
 	renewClaim: () => Promise<boolean>
 ): Promise<Outcome | null> {
 	const { db, env } = deps;
-	const { texts, problem } = await readPdfs(deps, ai, email.id);
+	const { texts, problem } = await readPdfs(deps, ai, email);
 	if (!email.bodyText.trim() && !texts.length) return problem ?? NO_TEXT;
 
 	const vendors = await db.select().from(orderVendors);
@@ -412,6 +478,7 @@ async function readClaimed(
 			{ model: env.ORDERS_AI_MODEL }
 		);
 		if (answer.ok) return answer.readings;
+		if (answer.kind === "quota") throw new QuotaError();
 		if (answer.kind === "temporary") throw new Error("The AI could not be reached.");
 		return null;
 	};
@@ -423,7 +490,7 @@ async function readClaimed(
 		const named = name ? vendors.find((v) => v.nameKey === vendorNameKey(name)) : undefined;
 		if (named?.instructions.trim()) {
 			vendor = named;
-			readings = await read(named.instructions);
+			readings = (await read(named.instructions)) ?? readings;
 		} else vendor ??= named ?? null;
 	}
 	if (!readings) return { ...NO_SENSE, vendorId: vendor?.id };
@@ -431,9 +498,24 @@ async function readClaimed(
 		return { ...problem, vendorId: vendor?.id };
 	}
 
-	const held = (doubt: Doubt): Outcome => ({ ...doubt, readings, vendorId: vendor?.id });
+	const pdfLost = problem && problem !== SCAN ? problem : null;
+	const held = (doubt: Doubt): Outcome => ({
+		...doubt,
+		reason: pdfLost ? `${doubt.reason} ${BODY_ONLY}` : doubt.reason,
+		readings,
+		vendorId: vendor?.id
+	});
 	const doubt = await findDoubt(db, readings);
 	if (doubt) return held(doubt);
+	if (pdfLost) {
+		return {
+			status: "Needs review",
+			reason: BODY_ONLY,
+			result: pdfLost.result,
+			readings,
+			vendorId: vendor?.id
+		};
+	}
 
 	// Another run may have taken over while the AI was answering.
 	if (!(await renewClaim())) return null;
@@ -461,9 +543,15 @@ async function readClaimed(
 
 /** Reads one waiting email. Null when it is not waiting, or another run has it. */
 export async function processEmail(deps: SyncDeps, emailId: string): Promise<EmailStatus | null> {
+	return (await claimAndRead(deps, emailId)).status;
+}
+
+type Processed = { status: EmailStatus | null; quota: boolean };
+
+async function claimAndRead(deps: SyncDeps, emailId: string): Promise<Processed> {
 	const { db } = deps;
-	const ai = deps.env.AI;
-	if (!ai) return null;
+	if (!deps.env.AI) return { status: null, quota: false };
+	const ai = withAiTimeout(deps.env.AI);
 
 	let claimedAt = currentTime(deps);
 	// The attempt counts from here: a Worker that is killed gets no chance to count it later.
@@ -472,7 +560,7 @@ export async function processEmail(deps: SyncDeps, emailId: string): Promise<Ema
 		.set({ claimedAt, attempts: sql`${orderEmails.attempts} + 1` })
 		.where(and(eq(orderEmails.id, emailId), eq(orderEmails.status, "New"), claimIsFree(claimedAt)))
 		.returning();
-	if (!email) return null;
+	if (!email) return { status: null, quota: false };
 
 	const renewClaim = async () => {
 		const next = currentTime(deps);
@@ -484,7 +572,8 @@ export async function processEmail(deps: SyncDeps, emailId: string): Promise<Ema
 		if (rows.length) claimedAt = next;
 		return rows.length > 0;
 	};
-	const finish = async ({ status, reason, result, readings, vendorId }: Outcome) => {
+	const finish = async (outcome: Outcome): Promise<Processed> => {
+		const { status, reason, result, readings, vendorId } = outcome;
 		const rows = await db
 			.update(orderEmails)
 			.set({
@@ -498,44 +587,56 @@ export async function processEmail(deps: SyncDeps, emailId: string): Promise<Ema
 			})
 			.where(heldSince(emailId, claimedAt))
 			.returning({ id: orderEmails.id });
-		return rows.length ? status : null;
+		return { status: rows.length ? status : null, quota: false };
 	};
 
 	if (email.attempts > MAX_TRIES) return finish(GAVE_UP);
 	try {
 		const outcome = await readClaimed(deps, ai, email, renewClaim);
-		return outcome && (await finish(outcome));
+		return outcome ? await finish(outcome) : { status: null, quota: false };
 	} catch (e) {
 		logFailure("An order email could not be read yet.", e);
-		if (email.attempts >= MAX_TRIES) return finish(GAVE_UP);
+		const quota = e instanceof QuotaError;
+		if (!quota && email.attempts >= MAX_TRIES) return finish(GAVE_UP);
 		const released = await db
 			.update(orderEmails)
-			.set({ claimedAt: null })
+			.set({
+				claimedAt: null,
+				...(quota ? { attempts: sql`${orderEmails.attempts} - 1` } : {})
+			})
 			.where(heldSince(emailId, claimedAt))
 			.returning({ id: orderEmails.id });
-		return released.length ? "New" : null;
+		return { status: released.length ? "New" : null, quota };
 	}
 }
 
-/** Reads waiting emails, oldest first. Returns how many were finished. */
-async function readWaiting(deps: SyncDeps): Promise<number> {
+/** Reads waiting emails: those with fewer failed attempts first, then the oldest. */
+async function readWaiting(deps: SyncDeps) {
 	const { db, maxRead = 10 } = deps;
 	const next = await db
 		.select({ id: orderEmails.id })
 		.from(orderEmails)
 		.where(and(eq(orderEmails.status, "New"), claimIsFree(currentTime(deps))))
-		.orderBy(asc(orderEmails.receivedAt))
+		.orderBy(asc(orderEmails.attempts), asc(orderEmails.receivedAt))
 		.limit(maxRead);
-	let read = 0;
+	const stopAt = currentTime(deps).getTime() + STAGE_MS;
+	const done = { read: 0, failed: 0, quota: false };
 	for (const { id } of next) {
+		if (currentTime(deps).getTime() >= stopAt) break;
 		try {
-			const status = await processEmail(deps, id);
-			if (status && status !== "New") read++;
+			const { status, quota } = await claimAndRead(deps, id);
+			if (quota) {
+				done.quota = true;
+				break;
+			}
+			if (status === "New") done.failed++;
+			else if (status) done.read++;
 		} catch (e) {
+			done.failed++;
 			logFailure("An order email could not be processed.", e);
 		}
 	}
-	return read;
+	return done;
 }
 
 // ---------------------------------------------------------------------------
@@ -567,7 +668,15 @@ export async function syncOrders(given: SyncDeps): Promise<SyncResult> {
 
 	if (!env.AI) problems.push("The AI that reads emails isn’t set up.");
 	try {
-		if (env.AI) read = await readWaiting(deps);
+		if (env.AI) {
+			const done = await readWaiting(deps);
+			read = done.read;
+			if (done.quota) {
+				problems.push("The AI has reached its usage limit. The app will read the rest later.");
+			} else if (done.failed && !read) {
+				problems.push("The AI couldn’t read any emails this time. The app will try again.");
+			}
+		}
 		const [row] = await db
 			.select({ n: count() })
 			.from(orderEmails)

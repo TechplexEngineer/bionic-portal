@@ -11,6 +11,21 @@ minutes.
 Run all commands from the repository's root. `PORTAL` below stands for the portal's address, such as
 `https://portal.example.org`.
 
+## Before you start
+
+The Cloudflare account needs the **Workers Paid** plan. The Free plan allows 50 outside requests, 50 database
+queries and 10 ms of processor time for each run, and one check for emails needs more than that.
+
+Before the first deployment, note where the database is now, so you can go back to it. Cloudflare keeps 30 days
+of history on the Paid plan (D1 Time Travel):
+
+```sh
+npx wrangler d1 time-travel info bionic_portal_db
+```
+
+Keep the bookmark it prints. Restoring it (`npx wrangler d1 time-travel restore bionic_portal_db
+--bookmark=...`) puts the **whole** portal database back, not only orders, and loses everything saved since.
+
 ## 1. Label the emails
 
 In the Gmail mailbox, create a label named `orders`. Add Gmail filters that put it on emails from your vendors,
@@ -42,21 +57,29 @@ Without EasyPost, orders still work, but parcels don't get live updates.
 
 ## 4. Portal secrets
 
+First see which secrets are already set (this shows names, not values):
+
+```sh
+npx wrangler secret list
+```
+
+**If `INTERNAL_API_KEY` is listed, don't replace it without a plan.** The attendance API (`/api/attend`) uses it
+too, and whatever calls that API stops working when it changes. Use the value your team has saved. Cloudflare
+can't show it to you. If nobody has it, make a new one with `openssl rand -hex 32` and update every caller of
+`/api/attend` at the same time.
+
 Run each command and paste the value when asked. Never put these values in a file that is committed.
 
-| Command                                           | Value                                     |
-| ------------------------------------------------- | ----------------------------------------- |
-| `npx wrangler secret put GOOGLE_CLIENT_ID`        | The OAuth client ID                       |
-| `npx wrangler secret put GOOGLE_CLIENT_SECRET`    | The OAuth client secret                   |
-| `npx wrangler secret put ORDERS_TOKEN_KEY`        | The output of `openssl rand -base64 32`   |
-| `npx wrangler secret put EASYPOST_API_KEY`        | The EasyPost key (optional)               |
-| `npx wrangler secret put EASYPOST_WEBHOOK_SECRET` | The webhook secret from step 3 (optional) |
-| `npx wrangler secret put INTERNAL_API_KEY`        | See below                                 |
+| Command                                           | Value                                                    |
+| ------------------------------------------------- | -------------------------------------------------------- |
+| `npx wrangler secret put GOOGLE_CLIENT_ID`        | The OAuth client ID                                      |
+| `npx wrangler secret put GOOGLE_CLIENT_SECRET`    | The OAuth client secret                                  |
+| `npx wrangler secret put ORDERS_TOKEN_KEY`        | The output of `openssl rand -base64 32`                  |
+| `npx wrangler secret put EASYPOST_API_KEY`        | The EasyPost key (optional)                              |
+| `npx wrangler secret put EASYPOST_WEBHOOK_SECRET` | The webhook secret from step 3 (optional)                |
+| `npx wrangler secret put INTERNAL_API_KEY`        | The existing value, or `openssl rand -hex 32` if not set |
 
 - `ORDERS_TOKEN_KEY` encrypts the saved Gmail sign-in. If you change it, connect Gmail again.
-- `INTERNAL_API_KEY` may already be set, because the attendance API uses it. Cloudflare doesn't show saved
-  values. If nobody has the value, make a new one with `openssl rand -hex 32` and also update whatever calls
-  `/api/attend`.
 
 Workers AI needs no key. The `AI` binding is in `wrangler.jsonc`, and its use counts toward the Cloudflare
 account's Workers AI limits.
@@ -89,6 +112,21 @@ To check it, open the `bionic-portal-orders-cron` Worker in the Cloudflare dashb
 events after the next half hour. A failed event means that the portal didn't accept the request: `401` is a
 different key, `503` is a portal with no `INTERNAL_API_KEY`. Gmail problems don't fail the event; the portal
 shows those.
+
+## When the AI limit is used up
+
+**Check now** says "The AI has reached its usage limit. The app will read the rest later." Emails stay `New`,
+nothing is lost, and later runs continue. This is most likely on the first import of a full mailbox. You can see
+the use under **AI → Workers AI** in the Cloudflare dashboard. The same message appears when Cloudflare is briefly
+out of capacity; that clears by itself.
+
+## Pausing
+
+To stop the half-hourly checks, set `"crons": []` in `workers/orders-cron/wrangler.jsonc` and deploy that Worker
+again with the command in step 7. **Check now** still works. Put the schedule back and deploy again to resume.
+
+To stop reading Gmail completely, also remove the app's access in the Google Account of the mailbox (**Security →
+Third-party connections**). Orders already in the portal stay.
 
 ## Local work
 

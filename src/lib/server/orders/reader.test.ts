@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MODELS, pdfToText, readEmail, type ReaderAi } from "./reader";
+import { isQuotaError, MODELS, pdfToText, readEmail, type ReaderAi } from "./reader";
 
 type Call = { model: string; input: any };
 const email = {
@@ -201,7 +201,22 @@ describe("readEmail fallbacks", () => {
 	});
 
 	it("is temporary when both models throw", async () => {
-		const { ai } = fake(new Error("quota"), new Error("network"));
+		const { ai } = fake(new Error("socket closed"), new Error("network"));
+		expect(await readEmail(ai, email)).toMatchObject({ ok: false, kind: "temporary" });
+	});
+
+	it.each([
+		"4006: you have used up your daily free allocation of 10,000 neurons",
+		"3040: Capacity temporarily exceeded, please try again.",
+		"InferenceUpstreamError: 429 Too Many Requests"
+	])("is a quota failure when no model answered: %s", async (message) => {
+		const { ai } = fake(new Error(message), new Error("network"));
+		expect(await readEmail(ai, email)).toMatchObject({ ok: false, kind: "quota" });
+		expect(isQuotaError(new Error(message))).toBe(true);
+	});
+
+	it("counts as temporary, not quota, when the other model did answer", async () => {
+		const { ai } = fake(new Error("3040: Capacity temporarily exceeded"), { response: "x" });
 		expect(await readEmail(ai, email)).toMatchObject({ ok: false, kind: "temporary" });
 	});
 
@@ -253,10 +268,11 @@ describe("pdfToText", () => {
 		expect(seen.blob.size).toBe(4);
 	});
 
-	it("is null on an error result", async () => {
-		expect(
-			await pdfToText(pdf({ format: "error", error: "bad" }), { name: "x.pdf", bytes })
-		).toBeNull();
+	it("throws on a conversion error, which is not the same as a scan", async () => {
+		const failed = pdfToText(pdf({ format: "error", error: "bad" }), { name: "x.pdf", bytes });
+		await expect(failed).rejects.toThrow("bad");
+		const noData = pdfToText(pdf({ format: "markdown" }), { name: "x.pdf", bytes });
+		await expect(noData).rejects.toThrow();
 	});
 
 	it("is null when only headings and metadata remain", async () => {

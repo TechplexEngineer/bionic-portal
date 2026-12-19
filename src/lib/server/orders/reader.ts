@@ -20,16 +20,27 @@ export type ReaderAi = {
 
 export type ReadResult =
 	| { ok: true; readings: Reading[] }
-	| { ok: false; kind: "unreadable" | "temporary"; message: string };
+	| { ok: false; kind: "unreadable" | "temporary" | "quota"; message: string };
 
-/** The text of a PDF, or null when it has no real text (an error, or only headings and metadata). */
+/** True when Workers AI refused because a limit or its capacity was reached, not because of the input. */
+export const isQuotaError = (e: unknown): boolean =>
+	/\b(429|3036|3040|4006)\b|allocation|capacity|quota|rate.?limit|too many requests/i.test(
+		e instanceof Error ? e.message : String(e)
+	);
+
+/**
+ * The text of a PDF, or null when it has no real text (only headings and metadata), such as a scan.
+ * Throws when the PDF could not be converted.
+ */
 export const pdfToText = async (
 	ai: Pick<ReaderAi, "toMarkdown">,
 	file: { name: string; bytes: Uint8Array | ArrayBuffer }
 ): Promise<string | null> => {
 	const blob = new Blob([file.bytes as BlobPart], { type: "application/pdf" });
 	const result = await ai.toMarkdown({ name: file.name, blob });
-	if (!result || result.format === "error" || typeof result.data !== "string") return null;
+	if (!result || result.format === "error" || typeof result.data !== "string") {
+		throw new Error(result?.error || "The PDF could not be converted.");
+	}
 	let inMetadata = false;
 	const kept: string[] = [];
 	for (const line of result.data.split(/\r?\n/)) {
@@ -243,21 +254,25 @@ export const readEmail = async (
 ): Promise<ReadResult> => {
 	const models = [...new Set([options.model || MODELS[0], MODELS[1]])];
 	const messages = buildMessages(input);
-	let threw: string | null = null;
+	const threw: string[] = [];
 	for (const model of models) {
 		let reply: unknown;
 		try {
 			reply = await ai.run(model, buildRequest(model, messages));
 		} catch (e) {
 			const message = e instanceof Error ? e.message : String(e);
-			if (!JSON_MODE.test(message)) threw = message;
+			if (!JSON_MODE.test(message)) threw.push(message);
 			continue;
 		}
 		const parsed = answerSchema.safeParse(extractPayload(reply));
 		if (parsed.success) return { ok: true, readings: toReadings(parsed.data) };
 	}
 	// A thrown quota, network or timeout error is worth another try on a later sync.
-	return threw
-		? { ok: false, kind: "temporary", message: `The AI could not be reached: ${threw}` }
+	// It is the AI's limit, not this email, only when no model got as far as answering.
+	if (threw.length === models.length && threw.some(isQuotaError)) {
+		return { ok: false, kind: "quota", message: "The AI has reached its usage limit." };
+	}
+	return threw.length
+		? { ok: false, kind: "temporary", message: `The AI could not be reached: ${threw.at(-1)}` }
 		: { ok: false, kind: "unreadable", message: "The AI's answer could not be used." };
 };

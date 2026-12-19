@@ -115,16 +115,15 @@ const bodyOf = (ask: Ask) => ask.user.match(/Body:\n(\S+)/)![1];
 /** Answers with orders, or throws; `null` is an unusable answer. */
 let reply: (ask: Ask) => unknown[] | null;
 let asks: Ask[];
-let markdown: (name: string) => { format: string; data?: string };
-const ai = {
-	run: vi.fn(async (_model: string, input: { messages: { content: string }[] }) => {
-		const ask = { system: input.messages[0].content, user: input.messages[1].content };
-		asks.push(ask);
-		const orders = reply(ask);
-		return { response: orders ? { orders } : "not json" } as { response: unknown };
-	}),
-	toMarkdown: vi.fn(async ({ name }: { name: string }) => markdown(name))
+let markdown: (name: string) => { format: string; data?: string; error?: string };
+const realRun = async (_model: string, input: { messages: { content: string }[] }) => {
+	const ask = { system: input.messages[0].content, user: input.messages[1].content };
+	asks.push(ask);
+	const orders = reply(ask);
+	return { response: orders ? { orders } : "not json" } as { response: unknown };
 };
+const realMarkdown = async ({ name }: { name: string }) => markdown(name);
+const ai = { run: vi.fn(realRun), toMarkdown: vi.fn(realMarkdown) };
 
 let objects: Map<string, Uint8Array>;
 const bucket = {
@@ -134,9 +133,6 @@ const bucket = {
 	get: vi.fn(async (key: string) => {
 		const bytes = objects.get(key);
 		return bytes ? { arrayBuffer: async () => bytes.slice().buffer } : null;
-	}),
-	delete: vi.fn(async (keys: string[]) => {
-		for (const key of keys) objects.delete(key);
 	})
 };
 
@@ -245,7 +241,7 @@ describe("syncOrders", () => {
 		]);
 		const files = await attachments();
 		expect(files).toHaveLength(2);
-		expect(files.map((f) => f.r2Key)).toEqual(files.map((f) => `orders/${stored[0].id}/${f.id}`));
+		expect(files.map((f) => f.r2Key)).toEqual(["orders/S-1/0", "orders/S-1/1"]);
 		expect([...objects.keys()].sort()).toEqual(files.map((f) => f.r2Key).sort());
 		// The PDF is read; the picture is only stored.
 		expect(ai.toMarkdown).toHaveBeenCalledTimes(1);
@@ -339,15 +335,59 @@ describe("syncOrders", () => {
 		expect(bad.reason).toContain("Find it in Gmail");
 	});
 
-	it("keeps the email when an attachment can't be stored", async () => {
-		mails = [
-			{ id: "S-1", files: [{ id: "a1", name: "r.pdf", type: "application/pdf", text: "%PDF" }] }
-		];
+	const withPdf = (id: string): Mail => ({
+		id,
+		files: [{ id: "a1", name: "r.pdf", type: "application/pdf", text: "%PDF" }]
+	});
+
+	it("tries the whole message again when an attachment can't be fetched", async () => {
+		mails = [withPdf("S-1")];
+		markdown = () => ({ format: "markdown", data: "Total $20.00" });
 		broken = ["/attachments/"];
-		expect(await syncOrders(deps)).toMatchObject({ found: 1, read: 1 });
-		expect(await attachments()).toHaveLength(1);
-		expect(objects.size).toBe(0);
+		expect(await syncOrders(deps)).toMatchObject({ found: 0, waiting: 1 });
+		expect(await emails()).toHaveLength(0);
+		broken = [];
+		expect(await syncOrders(deps)).toMatchObject({ found: 1, read: 1, waiting: 0 });
 		expect((await emails())[0].status).toBe("Read");
+		expect(objects.size).toBe(1);
+	});
+
+	it("stores the email without its PDF on the 5th try and holds it for review", async () => {
+		mails = [withPdf("S-1")];
+		bucket.put.mockImplementation(async () => {
+			throw new Error("R2 down");
+		});
+		for (let n = 0; n < 4; n++) expect((await syncOrders(deps)).found).toBe(0);
+		expect(await syncOrders(deps)).toMatchObject({ found: 1, read: 1 });
+		const [email] = await emails();
+		expect(email.status).toBe("Needs review");
+		expect(email.result).toBe("The PDF wasn’t saved");
+		expect(email.readings[0].orderNumber).toBe("S-1");
+		expect(await orders()).toHaveLength(0);
+		bucket.put.mockImplementation(async (key, bytes) => void objects.set(key, bytes));
+	});
+
+	it("leaves nothing behind and tries again when the database refuses an email", async () => {
+		mails = [withPdf("S-1")];
+		const insert = db.insert.bind(db);
+		let down = true;
+		const flaky = new Proxy(db, {
+			get: (target, name) =>
+				name === "insert"
+					? (into: never) => {
+							if (down && (into as unknown) === table.orderEmails) throw new Error("D1 down");
+							return insert(into);
+						}
+					: Reflect.get(target, name, target)
+		});
+		for (let n = 0; n < 7; n++) {
+			expect(await syncOrders({ ...deps, db: flaky })).toMatchObject({ found: 0, waiting: 1 });
+		}
+		expect(await emails()).toHaveLength(0);
+		expect(objects.size).toBe(1); // the same key each time
+		down = false;
+		expect(await syncOrders({ ...deps, db: flaky })).toMatchObject({ found: 1 });
+		expect((await emails())[0].subject).toBe("Order S-1");
 	});
 
 	it("leaves one email when two runs overlap", async () => {
@@ -356,8 +396,9 @@ describe("syncOrders", () => {
 		expect(a.found + b.found).toBe(1);
 		expect(await emails()).toHaveLength(1);
 		expect(await orders()).toHaveLength(1);
-		// The files of the run that lost are removed.
-		expect([...objects.keys()]).toEqual((await attachments()).map((f) => f.r2Key));
+		// The run that lost must not take away the files of the one that won.
+		expect((await attachments()).map((f) => f.r2Key)).toEqual(["orders/S-1/0"]);
+		expect([...objects.keys()]).toEqual(["orders/S-1/0"]);
 	});
 
 	it("fetches and converts a body Gmail left out of line", async () => {
@@ -389,6 +430,61 @@ describe("syncOrders", () => {
 		expect(result).toMatchObject({ ok: false, found: 1, read: 0, waiting: 1 });
 		expect(result.message).toContain("The AI that reads emails isn’t set up.");
 		expect((await emails())[0].attempts).toBe(0);
+	});
+
+	it.each(["run", "toMarkdown"] as const)(
+		"stops reading when the AI's limit is used up (%s), using up no attempts",
+		async (method) => {
+			const first = await addEmail({ attempts: 4 });
+			if (method === "toMarkdown") await addPdf(first.id);
+			await addEmail({ attempts: 4 });
+			const limit = () => {
+				throw new Error("4006: you have used up your daily free allocation");
+			};
+			if (method === "run") reply = limit;
+			else markdown = limit;
+			const result = await syncOrders(deps);
+			expect(result).toMatchObject({ ok: false, read: 0, waiting: 2 });
+			expect(result.message).toBe(
+				"The AI has reached its usage limit. The app will read the rest later. 2 emails are still waiting."
+			);
+			expect((await emails()).map((e) => [e.status, e.attempts, e.claimedAt])).toEqual([
+				["New", 4, null],
+				["New", 4, null]
+			]);
+			expect(ai[method]).toHaveBeenCalledTimes(method === "run" ? 2 : 1); // one email
+		}
+	);
+
+	it("says so when no email could be read, after trying each", async () => {
+		await addEmail();
+		await addEmail();
+		reply = () => {
+			throw new Error("network");
+		};
+		const result = await syncOrders(deps);
+		expect(result).toMatchObject({ ok: false, read: 0, waiting: 2 });
+		expect(result.message).toContain("The AI couldn’t read any emails this time.");
+		expect((await emails()).map((e) => e.attempts)).toEqual([1, 1]);
+	});
+
+	it("reads emails with fewer attempts first", async () => {
+		await addEmail({ bodyText: "S-1", attempts: 2, receivedAt: new Date(NOW.getTime() - 5000) });
+		await addEmail({ bodyText: "S-2" });
+		await syncOrders(deps);
+		expect(asks.map(bodyOf)).toEqual(["S-2", "S-1"]);
+	});
+
+	it("stops starting emails after a few minutes and still registers parcels", async () => {
+		await addEmail({ bodyText: "S-1" });
+		await addEmail({ bodyText: "S-2" });
+		reply = (ask) => {
+			clock = new Date(clock.getTime() + 5 * 60_000);
+			return [answer(bodyOf(ask), { parcels: [{ carrier: "UPS", tracking_number: "1Z999" }] })];
+		};
+		const env = { ...deps.env, EASYPOST_API_KEY: "k" };
+		expect(await syncOrders({ ...deps, env })).toMatchObject({ read: 1, waiting: 1 });
+		expect(trackerCalls).toEqual(["1Z999"]);
 	});
 
 	it("registers parcels when EasyPost is set up, and is quiet when it isn't", async () => {
@@ -446,7 +542,7 @@ describe("processEmail", () => {
 	it("retries a temporary failure and gives up on the 5th", async () => {
 		const { id } = await addEmail();
 		reply = () => {
-			throw new Error("quota");
+			throw new Error("network");
 		};
 		for (let n = 1; n <= 4; n++) {
 			expect(await processEmail(deps, id)).toBe("New");
@@ -487,6 +583,33 @@ describe("processEmail", () => {
 		reply = () => [];
 		expect(await processEmail(deps, note.id)).toBe("Couldn’t read");
 		expect((await reload(note.id)).result).toBe("Scanned PDF, no text found");
+	});
+
+	it("doesn't call a failed conversion a scan: retries, then holds the body's order", async () => {
+		const { id } = await addEmail();
+		await addPdf(id);
+		markdown = () => ({ format: "error", error: "broken file" });
+		for (let n = 0; n < 4; n++) expect(await processEmail(deps, id)).toBe("New");
+		expect(await processEmail(deps, id)).toBe("Needs review");
+		expect(await reload(id)).toMatchObject({ result: "The PDF couldn’t be opened" });
+		expect(await orders()).toHaveLength(0);
+		expect((await attachments())[0].text).toBeNull();
+	});
+
+	it.each(["run", "toMarkdown"] as const)("gives up waiting when the AI hangs (%s)", async (m) => {
+		const { id } = await addEmail();
+		if (m === "toMarkdown") await addPdf(id);
+		vi.useFakeTimers();
+		try {
+			ai[m].mockImplementation(() => new Promise<never>(() => {}));
+			const done = processEmail(deps, id);
+			await vi.advanceTimersByTimeAsync(5 * 60_000);
+			expect(await done).toBe("New");
+		} finally {
+			vi.useRealTimers();
+			ai.run.mockImplementation(realRun);
+			ai.toMarkdown.mockImplementation(realMarkdown);
+		}
 	});
 
 	it("doesn't call a missing file or an empty email a scan", async () => {
@@ -585,6 +708,14 @@ describe("processEmail", () => {
 		expect(await processEmail(deps, id)).toBe("Read");
 		expect(asks.map((a) => a.system.includes("REV-NOTE"))).toEqual([false, true]);
 		expect((await reload(id)).vendorId).toBe(vendor.id);
+	});
+
+	it("keeps the first reading when the second can't be used", async () => {
+		await addVendor("REV Robotics", "", "REV-NOTE");
+		const { id } = await addEmail({ fromAddress: "coach@team.org" });
+		reply = (ask) => (ask.system.includes("REV-NOTE") ? null : [answer("S-1")]);
+		expect(await processEmail(deps, id)).toBe("Read");
+		expect(await orders()).toHaveLength(1);
 	});
 
 	it("never learns the team's own domain as a vendor's source", async () => {

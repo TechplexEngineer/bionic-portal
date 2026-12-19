@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { forwardedSender, matchVendorByAddress, parseSources } from "./vendorMatch";
+import { bareAddress, forwardedSender, matchVendorByAddress, parseSources } from "./vendorMatch";
 
 const vendors = [
 	{ id: "am", emailSources: "andymark.com" },
@@ -74,5 +74,15 @@ describe("forwardedSender", () => {
 	it("ignores a From line outside a forwarded block", () => {
 		expect(forwardedSender("From: a@b.com\nhello")).toBeNull();
 		expect(forwardedSender("---------- Forwarded message ---------\nno sender here")).toBeNull();
+	});
+});
+
+describe("bareAddress", () => {
+	it("takes the address in brackets, not one in the display name", () => {
+		expect(bareAddress('"a@x.com via Parts" <Orders@REVrobotics.com>')).toBe(
+			"orders@revrobotics.com"
+		);
+		expect(bareAddress("Orders@x.com")).toBe("orders@x.com");
+		expect(bareAddress("no address")).toBeNull();
 	});
 });
