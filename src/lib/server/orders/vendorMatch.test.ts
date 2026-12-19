@@ -43,6 +43,19 @@ describe("matchVendorByAddress", () => {
 		expect(matchVendorByAddress("a@evil.com@andymark.com", vendors)).toBeNull();
 	});
 
+	it("prefers the longest matching domain whatever the vendor order", () => {
+		const wide = { id: "wide", emailSources: "shop.com" };
+		const narrow = { id: "narrow", emailSources: "orders.shop.com" };
+		for (const list of [
+			[wide, narrow],
+			[narrow, wide]
+		]) {
+			expect(matchVendorByAddress("a@orders.shop.com", list)?.id).toBe("narrow");
+			expect(matchVendorByAddress("a@mail.orders.shop.com", list)?.id).toBe("narrow");
+			expect(matchVendorByAddress("a@shop.com", list)?.id).toBe("wide");
+		}
+	});
+
 	it("prefers a full-address match over a domain match", () => {
 		const both = [
 			{ id: "domain", emailSources: "shop.com" },

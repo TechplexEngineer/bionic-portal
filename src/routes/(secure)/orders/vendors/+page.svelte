@@ -194,8 +194,12 @@
 
 							{#if tried}
 								<div class="border-top mt-4 pt-4">
-									<h3 class="h6" role="status">{triedLine}</h3>
-									<p class="text-body-secondary">This is a trial run. No orders have changed.</p>
+									{#if tried.length}
+										<h3 class="h6" role="status">{triedLine}</h3>
+										<p class="text-body-secondary">This is a trial run. No orders have changed.</p>
+									{:else}
+										<p class="mb-0" role="status">No past emails from this vendor to try yet.</p>
+									{/if}
 									<div class="list-group">
 										{#each tried as r (r.emailId)}
 											{@const [badge, label] = statusOf(r.state)}

@@ -4,6 +4,9 @@ import { displayName, requireOrdersAdmin, requireOrdersUser } from "$lib/server/
 import {
 	changedLine,
 	loadVendors,
+	MAX_INSTRUCTIONS,
+	tooLong,
+	UNKNOWN_VENDOR,
 	QuotaReached,
 	saveVendor,
 	savedNotice,
@@ -60,8 +63,11 @@ export const actions = {
 		const { id, from, text } = await fields(request);
 		const env = platform?.env;
 		if (!env?.AI) return fail(503, { message: NO_AI, from, text });
-		if (text.trim().length > 2000) {
-			return fail(400, { message: "Instructions can be up to 2000 characters.", from, text });
+		if (text.trim().length > MAX_INSTRUCTIONS) {
+			return fail(400, { message: tooLong(text.trim().length), from, text });
+		}
+		if (!(await loadVendors(locals.db)).some((v) => v.id === id)) {
+			return fail(404, { message: UNKNOWN_VENDOR, from, text });
 		}
 		try {
 			const results = await tryInstructions(

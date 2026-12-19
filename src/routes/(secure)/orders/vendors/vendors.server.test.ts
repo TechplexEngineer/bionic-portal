@@ -62,4 +62,14 @@ describe("vendors access", () => {
 		expect(r).toMatchObject({ status: 503, data: { text: "Hi" } });
 		expect(vi.isMockFunction(r)).toBe(false);
 	});
+
+	it("refuses to try an unknown vendor or too long instructions", async () => {
+		const env = { AI: { run: vi.fn() } };
+		expect(await actions.try(event("admin", { id: "nope" }, env))).toMatchObject({ status: 404 });
+		expect(await actions.try(event("admin", { text: "x".repeat(2001) }, env))).toMatchObject({
+			status: 400,
+			data: { message: expect.stringContaining("2000 characters") }
+		});
+		expect(env.AI.run).not.toHaveBeenCalled();
+	});
 });

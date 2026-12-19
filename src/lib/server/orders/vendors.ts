@@ -11,6 +11,9 @@ import { readEmail, type ReaderAi } from "./reader";
 import { parseSources } from "./vendorMatch";
 
 export const MAX_INSTRUCTIONS = 2000;
+export const UNKNOWN_VENDOR = "This vendor no longer exists. Reload to see the list.";
+export const tooLong = (n: number) =>
+	`Instructions can be up to ${MAX_INSTRUCTIONS} characters. These are ${n}.`;
 export const SOURCES_MESSAGE = "Enter addresses or domains separated by commas.";
 export const QUOTA_MESSAGE = "The AI has reached its usage limit. Try again later.";
 
@@ -20,6 +23,7 @@ export class QuotaReached extends Error {
 		super(QUOTA_MESSAGE);
 	}
 }
+export const NOT_READ_BEFORE = "Not read before";
 export const NEVER_READ = "Couldn’t be read this time";
 /** Same window as sync.ts: a claim older than this is abandoned. */
 const CLAIM_MS = 10 * 60_000;
@@ -89,10 +93,7 @@ export async function saveVendor(
 ): Promise<SaveResult> {
 	const instructions = input.instructions.trim();
 	if (instructions.length > MAX_INSTRUCTIONS) {
-		return failed(
-			400,
-			`Instructions can be up to ${MAX_INSTRUCTIONS} characters. These are ${instructions.length}.`
-		);
+		return failed(400, tooLong(instructions.length));
 	}
 	const sources = [...new Set(parseSources(input.emailSources))];
 	if (sources.some((s) => !(s.includes("@") ? ADDRESS : DOMAIN).test(s))) {
@@ -106,7 +107,7 @@ export async function saveVendor(
 		})
 		.from(orderVendors);
 	const vendor = vendors.find((v) => v.id === input.id);
-	if (!vendor) return failed(404, "This vendor no longer exists. Reload to see the list.");
+	if (!vendor) return failed(404, UNKNOWN_VENDOR);
 	for (const source of sources) {
 		const other = vendors.find(
 			(v) => v.id !== vendor.id && parseSources(v.emailSources).includes(source)
@@ -120,7 +121,7 @@ export async function saveVendor(
 		.set({ emailSources, instructions, changedBy: input.by, changedAt: now })
 		.where(eq(orderVendors.id, vendor.id))
 		.returning({ id: orderVendors.id });
-	if (!saved.length) return failed(404, "This vendor no longer exists. Reload to see the list.");
+	if (!saved.length) return failed(404, UNKNOWN_VENDOR);
 
 	// Done and reviewed emails stay. One being read right now is not touched.
 	const back = await db
@@ -184,6 +185,21 @@ const snapshot = (r: Reading): OrderSnapshot => ({
 	totalCents: r.totalCents,
 	items: r.items.map((i) => ({ name: i.name, sku: i.sku, qty: i.qty, unitCents: i.unitCents }))
 });
+
+/** For an email with nothing stored to compare with: what this trial found. */
+const firstReading = (after: Reading[]): TrialResult["changes"] => {
+	const found = after.filter((r) => r.type !== "none");
+	if (!found.length) return [{ field: "Email", before: NOT_READ_BEFORE, after: "Not an order" }];
+	return found.map((r) => ({
+		field: r.orderNumber ? `Order ${r.orderNumber}` : "Order",
+		before: NOT_READ_BEFORE,
+		after:
+			r.type === "shipping"
+				? "Shipping update"
+				: `${r.items.length} ${r.items.length === 1 ? "item" : "items"}` +
+					(r.totalCents === null ? "" : `, ${formatCents(r.totalCents)}`)
+	}));
+};
 
 /** Pairs each new reading with the stored one for the same order number, else the same position. */
 const compareReadings = (before: Reading[], after: Reading[]) => {
@@ -278,7 +294,10 @@ export async function tryInstructions(
 			results.push({ ...base, state: "failed", changes: [] });
 			continue;
 		}
-		const changes = compareReadings(email.readings, answer.readings);
+		const neverRead = !email.readings.length || email.status === "Couldn’t read";
+		const changes = neverRead
+			? firstReading(answer.readings)
+			: compareReadings(email.readings, answer.readings);
 		results.push({ ...base, state: changes.length ? "changed" : "same", changes });
 	}
 	return results;

@@ -22,7 +22,8 @@ export const bareAddress = (text: string): string | null => {
 
 /**
  * The vendor whose sources match this sender: a full address matches exactly, a domain matches itself and
- * its subdomains (never a longer name such as notandymark.com). A full address beats a domain.
+ * its subdomains (never a longer name such as notandymark.com). A full address beats a domain, and a longer
+ * domain beats a shorter one, whatever the vendor order.
  */
 export const matchVendorByAddress = <V extends { emailSources: string }>(
 	address: string,
@@ -32,12 +33,14 @@ export const matchVendorByAddress = <V extends { emailSources: string }>(
 	if (!addr) return null;
 	const domain = addr.slice(addr.lastIndexOf("@") + 1);
 	let byDomain: V | null = null;
+	let best = 0;
 	for (const vendor of vendors) {
 		for (const source of parseSources(vendor.emailSources)) {
 			if (source.includes("@")) {
 				if (source === addr) return vendor;
-			} else if (!byDomain && (domain === source || domain.endsWith(`.${source}`))) {
+			} else if (source.length > best && (domain === source || domain.endsWith(`.${source}`))) {
 				byDomain = vendor;
+				best = source.length;
 			}
 		}
 	}

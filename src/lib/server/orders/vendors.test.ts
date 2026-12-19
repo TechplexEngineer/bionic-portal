@@ -224,4 +224,30 @@ describe("tryInstructions", () => {
 		).rejects.toThrow("The AI has reached its usage limit. Try again later.");
 		expect(calls).toBeLessThanOrEqual(2);
 	});
+
+	it("shows Not read before for an email with no stored readings", async () => {
+		await email("e1", "New");
+		const ai = {
+			run: async () =>
+				answer({
+					items: [{ name: "Bearing", quantity: "1", unit_price: "$10.00" }],
+					total: "$10.00"
+				})
+		};
+		const [r] = await tryInstructions(
+			{ db, env: { AI: ai }, now: () => NOW },
+			{ id: "am", instructions: "" }
+		);
+		expect(r.state).toBe("changed");
+		expect(r.changes).toEqual([
+			{ field: "Order S-1018", before: "Not read before", after: "1 item, $10.00" }
+		]);
+	});
+
+	it("returns nothing when the vendor has no emails to try", async () => {
+		const ai = { run: async () => answer({}) };
+		expect(await tryInstructions({ db, env: { AI: ai } }, { id: "am", instructions: "" })).toEqual(
+			[]
+		);
+	});
 });
