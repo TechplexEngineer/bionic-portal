@@ -1,0 +1,96 @@
+# Setting up orders
+
+The portal reads emails labeled `orders` from one Gmail mailbox, has Workers AI turn them into orders, and
+follows parcels with EasyPost. A small second Worker, `workers/orders-cron`, asks the portal to check every 30
+minutes.
+
+> **Deploying the portal changes the production database.** The build command in `wrangler.jsonc` applies every
+> new migration with `--remote`. `npm run preview` starts Wrangler with the same build command, so it does too.
+> Read the new files in `drizzle/` before you run either. For local work use `npm run dev`.
+
+Run all commands from the repository's root. `PORTAL` below stands for the portal's address, such as
+`https://portal.example.org`.
+
+## 1. Label the emails
+
+In the Gmail mailbox, create a label named `orders`. Add Gmail filters that put it on emails from your vendors,
+or add it by hand. The portal only reads emails that have this label, and never changes anything in Gmail.
+
+## 2. Google
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), create a project.
+2. Under **APIs & Services → Library**, enable the **Gmail API**.
+3. Set up the **OAuth consent screen** (also called Google Auth Platform), and add the scope
+   `https://www.googleapis.com/auth/gmail.readonly`. Choose who can use it:
+   - The mailbox is in your Google Workspace and the project belongs to that organization: choose **Internal**.
+   - Otherwise choose **External**, then **publish the app to Production**. Don't leave it in Testing: sign-ins
+     to a Testing app expire after 7 days and Gmail would have to be connected again every week. Google warns
+     that the app isn't verified when you connect; choose **Advanced** to continue.
+4. Under **Credentials**, create an **OAuth client ID** of type **Web application** with these authorized
+   redirect URIs, exactly as written:
+   - `PORTAL/oauth/gmail/callback`
+   - `http://localhost:5173/oauth/gmail/callback` (only for local work)
+5. Keep the client ID and client secret for step 4.
+
+## 3. EasyPost (optional)
+
+Without EasyPost, orders still work, but parcels don't get live updates.
+
+1. Create an EasyPost account and copy its **production API key**.
+2. Make a webhook secret: `openssl rand -hex 32`.
+3. In EasyPost, add a webhook with the URL `PORTAL/api/orders/easypost` and that secret.
+
+## 4. Portal secrets
+
+Run each command and paste the value when asked. Never put these values in a file that is committed.
+
+| Command                                           | Value                                     |
+| ------------------------------------------------- | ----------------------------------------- |
+| `npx wrangler secret put GOOGLE_CLIENT_ID`        | The OAuth client ID                       |
+| `npx wrangler secret put GOOGLE_CLIENT_SECRET`    | The OAuth client secret                   |
+| `npx wrangler secret put ORDERS_TOKEN_KEY`        | The output of `openssl rand -base64 32`   |
+| `npx wrangler secret put EASYPOST_API_KEY`        | The EasyPost key (optional)               |
+| `npx wrangler secret put EASYPOST_WEBHOOK_SECRET` | The webhook secret from step 3 (optional) |
+| `npx wrangler secret put INTERNAL_API_KEY`        | See below                                 |
+
+- `ORDERS_TOKEN_KEY` encrypts the saved Gmail sign-in. If you change it, connect Gmail again.
+- `INTERNAL_API_KEY` may already be set, because the attendance API uses it. Cloudflare doesn't show saved
+  values. If nobody has the value, make a new one with `openssl rand -hex 32` and also update whatever calls
+  `/api/attend`.
+
+Workers AI needs no key. The `AI` binding is in `wrangler.jsonc`, and its use counts toward the Cloudflare
+account's Workers AI limits.
+
+## 5. Deploy the portal
+
+Deploy the portal the way you normally do. See the warning at the top: this applies the new migrations to the
+production database.
+
+## 6. Connect Gmail
+
+Sign in to the portal as an admin, open **Orders → Emails**, and connect Gmail. Choose the mailbox that has the
+`orders` label. Then use **Check now** to read the first emails.
+
+Each run stores up to 40 emails and reads a few of them, oldest first, so a mailbox with many old orders takes
+several runs to catch up.
+
+## 7. Deploy the schedule
+
+The portal must be deployed first. Always pass `--config`: without it, Wrangler deploys the portal.
+
+```sh
+npx wrangler deploy --config workers/orders-cron/wrangler.jsonc
+npx wrangler secret put INTERNAL_API_KEY --config workers/orders-cron/wrangler.jsonc
+```
+
+Use the same `INTERNAL_API_KEY` value as the portal.
+
+To check it, open the `bionic-portal-orders-cron` Worker in the Cloudflare dashboard and look at its past cron
+events after the next half hour. A failed event means that the portal didn't accept the request: `401` is a
+different key, `503` is a portal with no `INTERNAL_API_KEY`. Gmail problems don't fail the event; the portal
+shows those.
+
+## Local work
+
+`npm run dev` needs no Cloudflare login. The AI only runs at Cloudflare and is turned off there
+(`remoteBindings: false` in `svelte.config.js`), so emails are not read locally.
