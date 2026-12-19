@@ -13,9 +13,7 @@ export const GET: RequestHandler = async ({ locals, request }) => {
 	}
 
 	if (!providedKey || !expectedKey || providedKey !== expectedKey) {
-		console.log(
-			`Unauthorized access attempt with key: ${providedKey} expected key: ${expectedKey}`
-		);
+		console.log("Unauthorized access attempt: the API key was missing or wrong.");
 
 		return json({ error: "Unauthorized" }, { status: 401 });
 	}
