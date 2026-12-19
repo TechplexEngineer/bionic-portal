@@ -50,9 +50,12 @@ export const formatUnitPrice = (cents: number): string => {
 	});
 };
 
-/** Dollars typed by a person to cents, which may be fractional. Null when it is not money. */
+/** Dollars, typed or printed ("$5.00 USD"), to cents, which may be fractional. Null when it is not US money. */
 export const parseMoney = (s: string): number | null => {
-	let t = s.replace(/[\s$,]/g, "");
+	let t = s
+		.trim()
+		.replace(/^(-?)US(D|(?=\s*\$))|USD$/i, "$1")
+		.replace(/[\s$,]/g, "");
 	let negative = false;
 	if (/^\(.*\)$/.test(t)) {
 		negative = true;

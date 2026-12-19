@@ -35,6 +35,16 @@ describe("format", () => {
 		expect(parseMoney("-3")).toBe(-300);
 		expect(parseMoney("1.2.3")).toBeNull();
 	});
+	it("reads amounts that name US dollars, and no other currency", () => {
+		expect(parseMoney("97.07 USD")).toBe(9707);
+		expect(parseMoney("$1,546.39 USD")).toBe(154639);
+		expect(parseMoney("USD 12.50")).toBe(1250);
+		expect(parseMoney("US$12.50")).toBe(1250);
+		expect(parseMoney("-$3.00 USD")).toBe(-300);
+		expect(parseMoney("USD")).toBeNull();
+		expect(parseMoney("12.50 CAD")).toBeNull();
+		expect(parseMoney("CA$12.50")).toBeNull();
+	});
 	it("uses the New York day", () => {
 		expect(localDate(new Date("2026-12-18T03:00:00Z"))).toBe("2026-12-17");
 		expect(today(new Date("2026-07-04T02:00:00Z"))).toBe("2026-07-03");

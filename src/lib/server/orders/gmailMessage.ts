@@ -273,7 +273,11 @@ export function parseMessage(message: GmailMessage): ParsedMessage {
 	if (root) walk(root);
 
 	const plainText = plain.join("\n").trim();
-	const bodyText = plainText || html.map(htmlToText).join("\n").trim();
+	const htmlText = html.map(htmlToText).join("\n").trim();
+	// Some vendors send a plain part that only holds a dot or "view this in HTML".
+	const isBlank = !/[\p{L}\p{N}]/u.test(plainText);
+	const isStub = plainText.length < 200 && htmlText.length > plainText.length * 4;
+	const bodyText = isBlank || isStub ? htmlText : plainText;
 
 	const internal = Number(message.internalDate);
 	let receivedAt =

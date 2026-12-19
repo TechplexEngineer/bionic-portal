@@ -754,7 +754,7 @@ describe("processEmail", () => {
 	});
 
 	it("doesn't file a new vendor's order under the vendor that shares its sender", async () => {
-		const fromAddress = "no-reply@shipstation.com";
+		const fromAddress = "no-reply@shop-mailer.example";
 		reply = () => [answer("S-1", { vendor: "Swyft" })];
 		expect(await processEmail(deps, (await addEmail({ fromAddress })).id)).toBe("Read");
 		const named = async (vendor: string, number: string) => {
@@ -775,7 +775,7 @@ describe("processEmail", () => {
 		});
 		const vendors = await db.select().from(table.orderVendors);
 		expect(vendors.map((v) => [v.name, v.emailSources])).toEqual([
-			["Swyft", "shipstation.com"],
+			["Swyft", "shop-mailer.example"],
 			["Thrifty Bot", ""]
 		]);
 		const saved = await reload(id);

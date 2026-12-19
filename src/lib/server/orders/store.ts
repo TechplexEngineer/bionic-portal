@@ -34,6 +34,8 @@ const SHARED_DOMAINS = [
 	"verizon.net",
 	"shopify.com",
 	"shopifyemail.com",
+	"shipstation.com",
+	"vify.io",
 	"squareup.com",
 	"square.com",
 	"paypal.com",

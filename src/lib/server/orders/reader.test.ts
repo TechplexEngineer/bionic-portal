@@ -367,3 +367,36 @@ describe("request shapes and new rules", () => {
 		expect(user.match(/<<<|>>>/g)).toHaveLength(8);
 	});
 });
+
+describe("prices as vendors print them", () => {
+	const line = (over: Record<string, string>) => ({
+		name: "Screw",
+		sku: "",
+		quantity: "200",
+		unit_price: "",
+		line_total: "",
+		unclear: "",
+		...over
+	});
+	const read = async (over: Record<string, unknown>) =>
+		ok(await readEmail(fake({ response: { orders: [order(over)] } }).ai, email))[0];
+
+	it("reads a price per hundred from the line total", async () => {
+		const r = await read({
+			items: [line({ quantity: "200 pcs", unit_price: "$6.16/100", line_total: "$12.32" })]
+		});
+		expect(r.items[0]).toMatchObject({ qty: 200, unitCents: 6.16 });
+	});
+	it("reads a price marked each", async () => {
+		const r = await read({
+			items: [
+				line({ quantity: "5 each", unit_price: "5.36 each" }),
+				line({ quantity: "2", unit_price: "$4.50/ea" })
+			]
+		});
+		expect(r.items.map((i) => i.unitCents)).toEqual([536, 450]);
+	});
+	it("reads a total that names the currency", async () => {
+		expect((await read({ total: "$546.39 USD" })).totalCents).toBe(54639);
+	});
+});

@@ -27,6 +27,31 @@ const message = (payload: GmailPart, internalDate = "1766102400000") => ({
 });
 
 describe("parseMessage", () => {
+	it("uses the HTML when the plain text is blank or only a note about it", () => {
+		const html = `<p>Your order number is 1001.</p>${"<p>Bearing, quantity 2, $4.00</p>".repeat(20)}`;
+		for (const plain of [".", " \u200b\u00a0 ", "Please view this email in an HTML reader."]) {
+			const parsed = parseMessage(
+				message({
+					mimeType: "multipart/alternative",
+					parts: [text("text/plain", plain), text("text/html", html)]
+				})
+			);
+			expect(parsed.bodyText).toMatch(/^Your order number is 1001\./);
+		}
+	});
+	it("fetches a large HTML body when the plain text is only a dot", () => {
+		const parsed = parseMessage(
+			message({
+				mimeType: "multipart/alternative",
+				parts: [
+					text("text/plain", "."),
+					{ mimeType: "text/html", body: { attachmentId: "big", size: 9 } }
+				]
+			})
+		);
+		expect(parsed.bodyText).toBe("");
+		expect(parsed.bodyAttachmentId.html).toBe("big");
+	});
 	it("walks nested multipart and prefers text/plain", () => {
 		const parsed = parseMessage(
 			message({

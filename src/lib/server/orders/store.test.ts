@@ -56,6 +56,7 @@ describe("findOrCreateVendor", () => {
 	it("leaves sources blank for public mailboxes and shared senders", async () => {
 		const db = createTestDb();
 		const domains = ["gmail.com", "Outlook.com", "yahoo.com", "icloud.com", "email.shopify.com"];
+		domains.push("t.shopifyemail.com", "shipstation.com", "vify.io");
 		for (const [n, domain] of [...domains, "squareup.com", "paypal.com", "stripe.com"].entries()) {
 			expect((await findOrCreateVendor(db, `Vendor ${n}`, domain)).emailSources).toBe("");
 		}

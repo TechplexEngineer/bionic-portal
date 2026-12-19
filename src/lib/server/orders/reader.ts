@@ -136,7 +136,7 @@ const toReadings = (answer: z.infer<typeof answerSchema>): Reading[] => {
 		const items: ReadingItem[] = [];
 		for (const i of o.items) {
 			const qty = toQty(i.quantity);
-			let unitCents = money(i.unit_price);
+			let unitCents = money(i.unit_price.replace(/\s*\/?\s*(ea|each)\.?\s*$/i, ""));
 			const lineCents = money(i.line_total);
 			if (unitCents == null && qty != null && lineCents != null) {
 				unitCents = Number((lineCents / qty).toFixed(4));
