@@ -127,6 +127,24 @@ describe("orders schema", () => {
 	});
 });
 
+describe("part requests", () => {
+	it("keeps a request with its name and a null requestedBy when the user is deleted", async () => {
+		const db = createTestDb();
+		const user = addUser(db, "user");
+		await db.insert(table.partRequests).values({
+			item: "Bolts",
+			qty: 2,
+			requestedBy: user.id,
+			requestedByName: "Pat",
+			createdAt: now
+		});
+		await db.delete(table.user).where(eq(table.user.id, user.id));
+		const [request] = await db.select().from(table.partRequests);
+		expect(request.requestedBy).toBeNull();
+		expect(request.requestedByName).toBe("Pat");
+	});
+});
+
 describe("batch helpers", () => {
 	it("inChunks splits 200 values into 90, 90 and 20", () => {
 		const chunks = inChunks(Array.from({ length: 200 }, (_, i) => i));

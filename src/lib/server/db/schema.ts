@@ -717,9 +717,7 @@ export const partRequests = sqliteTable("part_requests", {
 	part: text("part").notNull().default(""),
 	url: text("url").notNull().default(""),
 	notes: text("notes").notNull().default(""),
-	requestedBy: text("requested_by")
-		.notNull()
-		.references(() => user.id),
+	requestedBy: text("requested_by").references(() => user.id, { onDelete: "set null" }),
 	requestedByName: text("requested_by_name").notNull(),
 	createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
 	removedAt: integer("removed_at", { mode: "timestamp_ms" }),

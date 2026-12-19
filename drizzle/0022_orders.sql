@@ -122,7 +122,7 @@ CREATE TABLE `part_requests` (
 	`part` text DEFAULT '' NOT NULL,
 	`url` text DEFAULT '' NOT NULL,
 	`notes` text DEFAULT '' NOT NULL,
-	`requested_by` text NOT NULL,
+	`requested_by` text,
 	`requested_by_name` text NOT NULL,
 	`created_at` integer NOT NULL,
 	`removed_at` integer,
@@ -130,5 +130,5 @@ CREATE TABLE `part_requests` (
 	`marked_at` integer,
 	`confirmed_line` text,
 	`rejected_lines` text DEFAULT '[]' NOT NULL,
-	FOREIGN KEY (`requested_by`) REFERENCES `user`(`id`) ON UPDATE no action ON DELETE no action
+	FOREIGN KEY (`requested_by`) REFERENCES `user`(`id`) ON UPDATE no action ON DELETE set null
 );
