@@ -13,6 +13,13 @@ declare global {
 				QUICKBOOKS_COMPANY_ID: string;
 				QUICKBOOKS_API_BASE: string;
 				FORMS_BUCKET: R2Bucket;
+				AI?: Ai;
+				GOOGLE_CLIENT_ID?: string;
+				GOOGLE_CLIENT_SECRET?: string;
+				ORDERS_TOKEN_KEY?: string;
+				EASYPOST_API_KEY?: string;
+				EASYPOST_WEBHOOK_SECRET?: string;
+				ORDERS_AI_MODEL?: string;
 			};
 			cf: CfProperties;
 			ctx: ExecutionContext;

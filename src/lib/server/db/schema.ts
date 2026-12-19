@@ -1,4 +1,14 @@
-import { sqliteTable, integer, text, unique } from "drizzle-orm/sqlite-core";
+import {
+	sqliteTable,
+	integer,
+	real,
+	text,
+	unique,
+	index,
+	uniqueIndex,
+	primaryKey
+} from "drizzle-orm/sqlite-core";
+import type { Reading } from "$lib/orders/types";
 import { relations, sql } from "drizzle-orm";
 import { createInsertSchema, createSelectSchema, createUpdateSchema } from "drizzle-zod";
 import { z } from "zod/v4";
@@ -543,3 +553,178 @@ export const mentorProfiles = sqliteTable("mentor_profiles", {
 	firstAlumni: text("first_alumni").notNull()
 });
 export type MentorProfile = typeof mentorProfiles.$inferSelect;
+
+// ----------------------------------------------------------------------------
+// Orders
+// ----------------------------------------------------------------------------
+export const orderVendors = sqliteTable(
+	"order_vendors",
+	{
+		id: text("id")
+			.primaryKey()
+			.$defaultFn(() => crypto.randomUUID()),
+		name: text("name").notNull(),
+		nameKey: text("name_key").notNull(),
+		emailSources: text("email_sources").notNull().default(""),
+		instructions: text("instructions").notNull().default(""),
+		changedBy: text("changed_by"),
+		changedAt: integer("changed_at", { mode: "timestamp_ms" }),
+		createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull()
+	},
+	(table) => [uniqueIndex("order_vendors_name_key_unique").on(table.nameKey)]
+);
+
+export const orders = sqliteTable(
+	"orders",
+	{
+		id: text("id")
+			.primaryKey()
+			.$defaultFn(() => crypto.randomUUID()),
+		vendorId: text("vendor_id")
+			.notNull()
+			.references(() => orderVendors.id),
+		orderNumber: text("order_number"),
+		orderKey: text("order_key"), // `<vendorKey>/<numberKey>`
+		orderDate: text("order_date"), // YYYY-MM-DD
+		status: text("status").notNull().default("Placed"), // Placed | Shipped | Delivered
+		arrivedBy: text("arrived_by"),
+		shippingCents: integer("shipping_cents"),
+		taxCents: integer("tax_cents"),
+		discountCents: integer("discount_cents"),
+		totalCents: integer("total_cents"),
+		createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+		updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull()
+	},
+	(table) => [
+		uniqueIndex("orders_order_key_unique").on(table.orderKey),
+		index("orders_order_date_idx").on(table.orderDate)
+	]
+);
+
+export const orderItems = sqliteTable(
+	"order_items",
+	{
+		id: text("id")
+			.primaryKey()
+			.$defaultFn(() => crypto.randomUUID()),
+		orderId: text("order_id")
+			.notNull()
+			.references(() => orders.id, { onDelete: "cascade" }),
+		position: integer("position").notNull(),
+		name: text("name").notNull(),
+		sku: text("sku").notNull().default(""),
+		qty: integer("qty").notNull(),
+		unitCents: real("unit_cents") // cents, may be fractional
+	},
+	(table) => [index("order_items_order_id_idx").on(table.orderId)]
+);
+
+export const orderParcels = sqliteTable(
+	"order_parcels",
+	{
+		id: text("id")
+			.primaryKey()
+			.$defaultFn(() => crypto.randomUUID()),
+		orderId: text("order_id")
+			.notNull()
+			.references(() => orders.id, { onDelete: "cascade" }),
+		carrier: text("carrier").notNull().default(""),
+		trackingNumber: text("tracking_number").notNull(),
+		trackingKey: text("tracking_key").notNull(),
+		easypostId: text("easypost_id"),
+		publicUrl: text("public_url"),
+		status: text("status").notNull().default("unknown"),
+		estDelivery: text("est_delivery"), // YYYY-MM-DD
+		deliveredOn: text("delivered_on"), // YYYY-MM-DD
+		carrierUpdatedAt: integer("carrier_updated_at", { mode: "timestamp_ms" }),
+		registerAttempts: integer("register_attempts").notNull().default(0),
+		createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull()
+	},
+	(table) => [
+		uniqueIndex("order_parcels_order_tracking_unique").on(table.orderId, table.trackingKey),
+		index("order_parcels_easypost_id_idx").on(table.easypostId),
+		index("order_parcels_tracking_key_idx").on(table.trackingKey)
+	]
+);
+
+export const orderEmails = sqliteTable(
+	"order_emails",
+	{
+		id: text("id")
+			.primaryKey()
+			.$defaultFn(() => crypto.randomUUID()),
+		gmailId: text("gmail_id").notNull(),
+		fromAddress: text("from_address").notNull(),
+		subject: text("subject").notNull(),
+		receivedAt: integer("received_at", { mode: "timestamp_ms" }).notNull(),
+		bodyText: text("body_text").notNull(),
+		status: text("status").notNull().default("New"),
+		reason: text("reason").notNull().default(""),
+		result: text("result").notNull().default(""),
+		readings: text("readings", { mode: "json" }).$type<Reading[]>().notNull().default([]),
+		vendorId: text("vendor_id"),
+		attempts: integer("attempts").notNull().default(0),
+		claimedAt: integer("claimed_at", { mode: "timestamp_ms" }),
+		reviewedBy: text("reviewed_by"),
+		version: integer("version").notNull().default(1),
+		createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull()
+	},
+	(table) => [
+		uniqueIndex("order_emails_gmail_id_unique").on(table.gmailId),
+		index("order_emails_status_received_idx").on(table.status, table.receivedAt)
+	]
+);
+
+export const orderEmailAttachments = sqliteTable("order_email_attachments", {
+	id: text("id")
+		.primaryKey()
+		.$defaultFn(() => crypto.randomUUID()),
+	emailId: text("email_id")
+		.notNull()
+		.references(() => orderEmails.id, { onDelete: "cascade" }),
+	filename: text("filename").notNull(),
+	contentType: text("content_type").notNull(),
+	size: integer("size").notNull(),
+	r2Key: text("r2_key").notNull(),
+	text: text("text")
+});
+
+export const orderEmailLinks = sqliteTable(
+	"order_email_links",
+	{
+		emailId: text("email_id")
+			.notNull()
+			.references(() => orderEmails.id, { onDelete: "cascade" }),
+		orderId: text("order_id")
+			.notNull()
+			.references(() => orders.id, { onDelete: "cascade" }),
+		did: text("did").notNull(),
+		applied: integer("applied", { mode: "boolean" }).notNull().default(true)
+	},
+	(table) => [
+		primaryKey({ columns: [table.emailId, table.orderId] }),
+		index("order_email_links_order_id_idx").on(table.orderId)
+	]
+);
+
+export const partRequests = sqliteTable("part_requests", {
+	id: text("id")
+		.primaryKey()
+		.$defaultFn(() => crypto.randomUUID()),
+	item: text("item").notNull(),
+	qty: integer("qty").notNull(),
+	vendor: text("vendor").notNull().default(""),
+	part: text("part").notNull().default(""),
+	url: text("url").notNull().default(""),
+	notes: text("notes").notNull().default(""),
+	requestedBy: text("requested_by")
+		.notNull()
+		.references(() => user.id),
+	requestedByName: text("requested_by_name").notNull(),
+	createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+	removedAt: integer("removed_at", { mode: "timestamp_ms" }),
+	markedBy: text("marked_by"),
+	markedAt: integer("marked_at", { mode: "timestamp_ms" }),
+	confirmedLine: text("confirmed_line"),
+	rejectedLines: text("rejected_lines", { mode: "json" }).$type<string[]>().notNull().default([])
+});
