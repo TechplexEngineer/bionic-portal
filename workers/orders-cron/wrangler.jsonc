@@ -1,0 +1,11 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "bionic-portal-orders-cron",
+  "main": "index.js",
+  "compatibility_date": "2025-09-13",
+  "workers_dev": false,
+  "triggers": { "crons": ["*/30 * * * *"] },
+  // The portal. INTERNAL_API_KEY is a secret with the same value as the portal's.
+  "services": [{ "binding": "PORTAL", "service": "bionic-portal" }],
+  "observability": { "enabled": true }
+}

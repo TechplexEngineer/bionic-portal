@@ -29,3 +29,10 @@ the repository and write only the sanitized result into this directory:
 ```sh
 npm run fixture:anonymize -- /path/to/prod-full.sql fixtures/prod-anonymized.sql
 ```
+
+`orders-demo.sql` adds the orders mockup's vendors, orders, emails and part requests, with made-up
+people. It only ever goes into the local database, and can be run again at any time:
+
+```sh
+npm run db:seed:orders
+```

@@ -7,6 +7,7 @@
 <script lang="ts">
 	import { page } from "$app/stores";
 	import { tools } from "$lib/components/routes";
+	import { canSeeOrders } from "$lib/orders/access";
 	import md5 from "md5";
 	import userIcon from "@fortawesome/fontawesome-free/svgs/solid/user.svg";
 
@@ -71,6 +72,15 @@
 							href="/compete">Events</a
 						>
 					</li>
+					{#if canSeeOrders(user)}
+						<li class="nav-item">
+							<a
+								class="nav-link {$page.url.pathname.startsWith('/orders') ? 'active' : ''}"
+								aria-current={$page.url.pathname.startsWith("/orders") ? "page" : undefined}
+								href="/orders">Orders</a
+							>
+						</li>
+					{/if}
 					{#if user.role === "admin" || user.role === "mentor"}
 						<li class="nav-item dropdown">
 							<a

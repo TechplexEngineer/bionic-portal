@@ -1,0 +1,58 @@
+/* Team 4909 Billerica Bionics theme for the orders section. BMHS Green: #154733 */
+@import "@fontsource/oxanium/latin-600.css";
+
+.orders-theme {
+	--bs-primary: #154733;
+	--bs-primary-rgb: 21, 71, 51;
+	--bs-link-color: #154733;
+	--bs-link-color-rgb: 21, 71, 51;
+	--bs-link-hover-color: #0d2e21;
+	--bs-link-hover-color-rgb: 13, 46, 33;
+	--bs-focus-ring-color: rgba(21, 71, 51, 0.35);
+	--bs-highlight-bg: #cde5d9;
+	--bs-primary-bg-subtle: #dcebe3;
+	/* Closes the gap the portal's navbar leaves below itself (mb-2). */
+	margin-top: -0.5rem;
+}
+/* JAF Mashine Semibold is the team font (Adobe Fonts); Oxanium stands in until it is licensed and loaded. */
+.orders-theme .brand-type {
+	font-family: jaf-mashine, Oxanium, system-ui, sans-serif;
+	font-weight: 600;
+}
+.orders-theme .nav-pills {
+	--bs-nav-pills-link-active-bg: #154733;
+}
+/* Bootstrap makes the text of clickable rows gray. */
+.orders-theme .list-group {
+	--bs-list-group-action-color: var(--bs-body-color);
+	--bs-list-group-action-hover-color: var(--bs-body-color);
+	--bs-list-group-action-active-color: var(--bs-body-color);
+}
+.orders-theme .btn-outline-primary {
+	--bs-btn-color: #154733;
+	--bs-btn-border-color: #154733;
+	--bs-btn-hover-bg: #154733;
+	--bs-btn-hover-border-color: #154733;
+	--bs-btn-active-bg: #0d2e21;
+	--bs-btn-active-border-color: #0d2e21;
+	--bs-btn-focus-shadow-rgb: 21, 71, 51;
+}
+.orders-theme .form-control:focus,
+.orders-theme .form-select:focus {
+	border-color: #154733;
+	box-shadow: 0 0 0 0.25rem rgba(21, 71, 51, 0.25);
+}
+.orders-theme .bg-primary .form-control:focus {
+	box-shadow: 0 0 0 0.25rem rgba(255, 255, 255, 0.45);
+}
+.orders-theme .btn-primary {
+	--bs-btn-bg: #154733;
+	--bs-btn-border-color: #154733;
+	--bs-btn-hover-bg: #0d2e21;
+	--bs-btn-hover-border-color: #0d2e21;
+	--bs-btn-active-bg: #0d2e21;
+	--bs-btn-active-border-color: #0d2e21;
+	--bs-btn-disabled-bg: #154733;
+	--bs-btn-disabled-border-color: #154733;
+	--bs-btn-focus-shadow-rgb: 21, 71, 51;
+}

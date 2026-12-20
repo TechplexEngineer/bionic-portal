@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Vendor instructions</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./bootstrap.min.css">
+<link rel="stylesheet" href="./theme-4909.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Oxanium:wght@600&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="bg-body-tertiary min-vh-100">
+
+<header class="bg-primary text-white py-4">
+<div class="container-lg">
+<div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+<div class="d-flex flex-wrap align-items-center column-gap-4 row-gap-2">
+<img src="./logo-white.svg" alt="4909 Billerica Bionics" width="143" height="72">
+<h1 class="brand-type h2 mb-0">Bionics orders</h1>
+<nav class="d-flex gap-3" aria-label="Main">
+<a class="link-light text-decoration-none py-2" href="Main.dc.html">Orders</a>
+<a class="link-light text-decoration-none py-2" href="Requests.dc.html">Requests</a>
+<a class="link-light text-decoration-none py-2" href="Emails.dc.html">Emails <sc-if value="{{ isAdmin }}" hint-placeholder-val="{{ true }}"><span class="badge text-bg-warning">3</span></sc-if></a>
+<a class="link-light fw-semibold py-2" href="Vendors.dc.html" aria-current="page">Vendors</a>
+</nav>
+</div>
+<div class="d-flex align-items-center gap-3">
+<span>{{ me }}</span>
+</div>
+</div>
+</div>
+</header>
+
+<main class="container-lg py-4">
+<sc-if value="{{ hasNotice }}" hint-placeholder-val="{{ false }}">
+<div class="alert alert-success" role="status">{{ notice }}</div>
+</sc-if>
+<div class="row g-4">
+<div class="col-lg-4">
+<section class="card">
+<h2 class="card-header brand-type h5 mb-0 py-3">Vendors</h2>
+<div class="list-group list-group-flush">
+<sc-for list="{{ vendors }}" as="v" hint-placeholder-count="7">
+<button type="button" class="{{ v.cls }}" onClick="{{ v.open }}" aria-pressed="{{ v.on }}">
+<span class="d-flex align-items-center justify-content-between gap-2"><span class="fw-semibold">{{ v.name }}</span><sc-if value="{{ v.waiting }}" hint-placeholder-val="{{ false }}"><span class="badge text-bg-warning">{{ v.waiting }}</span></sc-if></span>
+<span class="d-block text-body-secondary">{{ v.state }}</span>
+</button>
+</sc-for>
+</div>
+</section>
+</div>
+
+<div class="col-lg-8">
+<section class="card">
+<h2 class="card-header brand-type h5 mb-0 py-3">{{ cur.name }}</h2>
+<div class="card-body">
+<sc-if value="{{ readOnly }}" hint-placeholder-val="{{ false }}">
+<dl class="mb-0">
+<dt>Emails come from</dt>
+<dd class="mb-3">{{ cur.from }}</dd>
+<dt>Instructions for reading these emails</dt>
+<dd class="mb-3">{{ shownText }}</dd>
+</dl>
+<p class="text-body-secondary mb-0">{{ readOnlyNote }}</p>
+</sc-if>
+<sc-if value="{{ isAdmin }}" hint-placeholder-val="{{ true }}">
+<div class="mb-3">
+<label class="form-label fw-semibold" for="v-from">Emails come from</label>
+<input id="v-from" type="text" class="form-control" value="{{ from }}" onChange="{{ onFrom }}" aria-describedby="v-from-help">
+<div id="v-from-help" class="form-text">Separate several addresses or domains with commas.</div>
+</div>
+<div class="mb-3">
+<label class="form-label fw-semibold" for="v-text">Instructions for reading these emails</label>
+<textarea id="v-text" rows="5" class="form-control" value="{{ text }}" onChange="{{ onText }}" aria-describedby="v-text-help"></textarea>
+<div id="v-text-help" class="form-text">Explain it the way you would to a new teammate, like where to find the order number or what the quantity counts.</div>
+</div>
+<div class="d-flex flex-wrap align-items-center gap-2">
+<button type="button" class="btn btn-primary" onClick="{{ save }}" disabled="{{ unchanged }}">Save</button>
+<button type="button" class="btn btn-outline-primary" onClick="{{ tryIt }}">Try on past emails</button>
+<span class="text-body-secondary ms-sm-2">{{ changedBy }}</span>
+</div>
+
+<sc-if value="{{ tried }}" hint-placeholder-val="{{ false }}">
+<div class="border-top mt-4 pt-4">
+<h3 class="h6" role="status">{{ triedLine }}</h3>
+<p class="text-body-secondary">This is a trial run. No orders have changed.</p>
+<div class="list-group">
+<sc-for list="{{ results }}" as="r" hint-placeholder-count="3">
+<div class="list-group-item py-3">
+<div class="d-flex flex-wrap align-items-center justify-content-between gap-2"><span><span class="fw-semibold">{{ r.subject }}</span><span class="text-body-secondary">, {{ r.day }}</span></span><span class="{{ r.badge }}">{{ r.label }}</span></div>
+<sc-if value="{{ r.changed }}" hint-placeholder-val="{{ false }}">
+<table class="table align-middle mt-3 mb-0" style="width: 100%">
+<thead><tr><th scope="col" style="width: 40%">Detail</th><th scope="col" style="width: 30%">Read before</th><th scope="col" style="width: 30%">Read now</th></tr></thead>
+<tbody>
+<sc-for list="{{ r.changes }}" as="c" hint-placeholder-count="2">
+<tr><th scope="row" class="fw-normal">{{ c.field }}</th><td>{{ c.before }}</td><td class="fw-semibold">{{ c.after }}</td></tr>
+</sc-for>
+</tbody>
+</table>
+</sc-if>
+</div>
+</sc-for>
+</div>
+</div>
+</sc-if>
+</sc-if>
+</div>
+</section>
+</div>
+</div>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"viewer":{"editor":"enum","options":["admin","member"],"default":"admin"},"startText":{"editor":null,"default":""},"startTried":{"editor":null,"default":""},"$preview":{"width":1280,"height":900}}'>
+const ME = 'Jordan Lee';
+// waiting: emails that need review; emails: [subject, day, what better instructions would change]
+const VENDORS = [
+  { id: 'am', name: 'AndyMark', from: 'andymark.example', text: '', by: '', waiting: 1, emails: [
+    ['Order confirmation S-1018', 'Dec 18', [['Quantity of 1/2" hex flanged bearing', '1', '2'], ['Total check', 'Off by $32.00', 'Adds up to $216.50']]],
+    ['Order confirmation S-1013', 'Nov 16', []], ['Order confirmation S-1009', 'Feb 9', []]] },
+  { id: 'wcp', name: 'West Coast Products', from: 'wcproducts.example', text: 'The part number starts with WCP- and is printed under the item name.', by: 'Alex Chen, Nov 2', waiting: 0, emails: [['Order confirmation S-1016', 'Dec 14', []], ['Payment receipt for #S-1016', 'Dec 15', []]] },
+  { id: 'mc', name: 'McMaster-Carr', from: 'mcmaster.example', text: 'Prices are per package. Use the number of packages as the quantity, not the number of pieces.', by: 'Jordan Lee, Oct 20', waiting: 0, emails: [['Receipt for order S-1017', 'Dec 17', []]] },
+  { id: 'rev', name: 'REV Robotics', from: 'revrobotics.example', text: '', by: '', waiting: 1, emails: [['Updated invoice for order S-1015', 'Dec 17', []], ['REV Robotics order S-1015', 'Dec 11', []]] },
+  { id: 'amz', name: 'Amazon', from: 'amazon.example', text: 'One email can cover several orders. Make a separate order for each order number.', by: 'Alex Chen, Nov 9', waiting: 0, emails: [['Order confirmation S-1012', 'Nov 8', []]] },
+  { id: 'ctr', name: 'CTR Electronics', from: 'ctr-electronics.example', text: '', by: '', waiting: 0, emails: [['Order confirmation S-1010', 'Sep 22', []]] },
+  { id: 'dk', name: 'DigiKey', from: 'digikey.example', text: '', by: '', waiting: 0, emails: [['Order confirmation S-1014', 'Dec 2', []]] }
+];
+
+class Component extends DCLogic {
+  state = { saved: {}, drafts: {} };
+
+  renderVals() {
+    const st = this.state;
+    const isAdmin = this.props.viewer !== 'member';
+    const all = VENDORS.map((v) => ({ ...v, ...(st.saved[v.id] || {}) }));
+    const cur = all.find((v) => v.id === (st.open || (isAdmin ? 'am' : 'wcp')));
+    const first = cur.id === 'am' && !st.saved.am && this.props.startText ? { text: this.props.startText } : {};
+    const draft = { from: cur.from, text: cur.text, ...first, ...(st.drafts[cur.id] || {}) };
+    const put = (patch) => isAdmin && this.setState((s) => ({ drafts: { ...s.drafts, [cur.id]: { ...draft, ...patch } }, tried: '', notice: '' }));
+    const unchanged = draft.text.trim() === cur.text && draft.from.trim() === cur.from;
+    const tried = (st.tried ?? (this.props.startTried ? 'am' : '')) === cur.id;
+    const results = cur.emails.map(([subject, day, changes]) => {
+      const now = draft.text.trim() ? changes : [];
+      return { subject, day, changed: now.length > 0, label: now.length ? 'Would change' : 'No change', badge: 'badge ' + (now.length ? 'text-bg-info' : 'text-bg-secondary'), changes: now.map(([field, before, after]) => ({ field, before, after })) };
+    });
+    const n = results.filter((r) => r.changed).length;
+    return {
+      me: isAdmin ? ME : 'Sam Rivera', isAdmin, readOnly: !isAdmin, shownText: cur.text || 'None yet.',
+      readOnlyNote: (cur.by ? 'Last changed by ' + cur.by + '. ' : '') + 'Only admins can change instructions.',
+      cur, from: draft.from, text: draft.text, unchanged, tried, results,
+      triedLine: 'Tried on ' + results.length + (results.length === 1 ? ' email: ' : ' emails: ') + (n ? n + ' would change' : 'no changes'),
+      changedBy: cur.by ? 'Last changed by ' + cur.by : '',
+      hasNotice: !!st.notice, notice: st.notice || '',
+      vendors: all.map((v) => ({
+        name: v.name, on: v.id === cur.id, state: v.text ? 'Has instructions' : 'No instructions', waiting: v.waiting ? v.waiting + ' to review' : '',
+        cls: 'list-group-item list-group-item-action py-3' + (v.id === cur.id ? ' bg-primary-subtle' : ''),
+        open: () => this.setState({ open: v.id, tried: '', notice: '' })
+      })),
+      onFrom: (e) => put({ from: e.target.value }), onText: (e) => put({ text: e.target.value }),
+      tryIt: () => isAdmin && this.setState({ tried: cur.id, notice: '' }),
+      save: () => {
+        if (!isAdmin || unchanged) return;
+        this.setState((s) => ({
+          saved: { ...s.saved, [cur.id]: { from: draft.from.trim(), text: draft.text.trim(), by: ME + ', Dec 18' } }, drafts: { ...s.drafts, [cur.id]: undefined }, tried: '',
+          notice: 'Saved for ' + cur.name + '. ' + (cur.waiting ? 'New emails and the ' + cur.waiting + ' waiting for review will be read this way.' : 'New emails will be read this way.')
+        }));
+      }
+    };
+  }
+}
+</script>
+</body>
+</html>
