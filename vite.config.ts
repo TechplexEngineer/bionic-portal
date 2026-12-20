@@ -40,7 +40,6 @@ export default defineConfig(({ mode }) => ({
 		preprocessorOptions: {
 			scss: {
 				// api: 'modern-compiler', // or "modern"
-				silenceDeprecations: ["import"]
 			}
 		}
 	}
