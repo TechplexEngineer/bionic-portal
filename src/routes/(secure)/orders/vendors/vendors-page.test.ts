@@ -11,10 +11,14 @@ vi.mock("$app/forms", () => ({
 		form.addEventListener("submit", async (e) => {
 			e.preventDefault();
 			const s = e.submitter as HTMLButtonElement;
+			let cancelled = false;
 			const done = submit({
-				action: new URL(s.getAttribute("formaction")!, "http://x/"),
-				cancel() {}
+				action: new URL(s.getAttribute("formaction") ?? form.getAttribute("action")!, "http://x/"),
+				cancel() {
+					cancelled = true;
+				}
 			});
+			if (cancelled) return;
 			await done({ result: outcome.result, update: async () => {} });
 		});
 	}
@@ -22,14 +26,15 @@ vi.mock("$app/forms", () => ({
 afterEach(cleanup);
 
 const vendors = [
-	{ id: "a", name: "AndyMark", from: "andymark.com", text: "", by: "", waiting: 2 },
+	{ id: "a", name: "AndyMark", from: "andymark.com", text: "", by: "", waiting: 2, orders: 0 },
 	{
 		id: "w",
 		name: "West Coast",
 		from: "wcp.com",
 		text: "Part starts WCP-.",
 		by: "Alex Chen, Nov 2",
-		waiting: 0
+		waiting: 0,
+		orders: 3
 	}
 ];
 const show = (isAdmin: boolean, currentId = "w") =>
@@ -106,5 +111,31 @@ describe("vendors page", () => {
 		await waitFor(() =>
 			expect(screen.getByText("No past emails from this vendor to try yet.")).toBeInTheDocument()
 		);
+	});
+
+	it("makes a vendor with orders be merged before it can be removed", async () => {
+		show(true);
+		const button = screen.getByRole("button", { name: "Remove West Coast" });
+		expect(button).toBeDisabled();
+		await fireEvent.change(screen.getByLabelText("Merge into"), { target: { value: "a" } });
+		expect(button).toBeEnabled();
+	});
+
+	it("removes only after confirming", async () => {
+		outcome.result = { type: "success", data: { removed: "Removed AndyMark." } };
+		const ask = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
+		show(true, "a");
+		const button = screen.getByRole("button", { name: "Remove AndyMark" });
+		await fireEvent.click(button);
+		expect(screen.queryByText("Removed AndyMark.")).toBeNull();
+		await fireEvent.click(button);
+		expect(await screen.findByText("Removed AndyMark.")).toBeInTheDocument();
+		expect(ask).toHaveBeenCalledWith("Remove AndyMark? This can’t be undone.");
+		ask.mockRestore();
+	});
+
+	it("offers non-admins no way to remove", () => {
+		show(false);
+		expect(screen.queryByRole("button", { name: /^Remove/ })).toBeNull();
 	});
 });

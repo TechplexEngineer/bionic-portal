@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { untrack } from "svelte";
+	import { tick, untrack } from "svelte";
 	import { enhance } from "$app/forms";
 	import { goto } from "$app/navigation";
 	import type { SubmitFunction } from "@sveltejs/kit";
@@ -16,6 +16,9 @@
 	let message = $state("");
 	let tried = $state<TrialResult[] | null>(null);
 	let busy = $state(false);
+	let into = $state("");
+
+	const others = $derived(data.vendors.filter((v) => v.id !== cur?.id));
 
 	// A different vendor starts from what is saved; edits and results belong to one vendor.
 	let shownId: string | null = null;
@@ -26,7 +29,7 @@
 			untrack(() => {
 				from = c.from;
 				text = c.text;
-				notice = message = "";
+				notice = message = into = "";
 				tried = null;
 			});
 		}
@@ -49,6 +52,35 @@
 		tried = null;
 	};
 	const open = (id: string) => goto(`?id=${encodeURIComponent(id)}`, { noScroll: true });
+
+	const remove: SubmitFunction = ({ cancel }) => {
+		const c = cur;
+		if (busy || !c) return cancel();
+		const target = others.find((v) => v.id === into);
+		const question = target
+			? `Move everything from ${c.name} to ${target.name} and remove ${c.name}? This can’t be undone.`
+			: `Remove ${c.name}? This can’t be undone.`;
+		if (!confirm(question)) {
+			cancel();
+			return;
+		}
+		busy = true;
+		notice = message = "";
+		return async ({ result, update }) => {
+			if (result.type === "success") {
+				await update();
+				if (target) await goto(`?id=${encodeURIComponent(target.id)}`, { noScroll: true });
+				// Showing the next vendor clears the notice, so wait for that first.
+				await tick();
+				notice = (result.data as { removed: string }).removed;
+			} else if (result.type === "failure") {
+				message = (result.data as { message?: string })?.message ?? "That didn’t work. Try again.";
+			} else if (result.type === "error") {
+				message = result.error?.message ?? "That didn’t work. Try again.";
+			}
+			busy = false;
+		};
+	};
 
 	const submit: SubmitFunction = ({ action, cancel }) => {
 		if (busy) return cancel();
@@ -242,6 +274,54 @@
 						{/if}
 					</div>
 				</section>
+
+				{#if data.isAdmin}
+					<section class="card mt-4">
+						<h2 class="card-header brand-type h5 mb-0 py-3">Remove vendor</h2>
+						<div class="card-body">
+							{#if cur.orders && !others.length}
+								<p class="mb-0">
+									{cur.name} has orders and there is no other vendor to move them to.
+								</p>
+							{:else}
+								<form method="POST" action="?/remove" use:enhance={remove}>
+									<input type="hidden" name="id" value={cur.id} />
+									<p>
+										{cur.orders
+											? `${cur.name} has ${cur.orders} ${cur.orders === 1 ? "order" : "orders"}. Choose the correct vendor to move them to.`
+											: `${cur.name} has no orders.`}
+									</p>
+									{#if others.length}
+										<div class="mb-3">
+											<label class="form-label fw-semibold" for="v-into">Merge into</label>
+											<select
+												id="v-into"
+												name="into"
+												class="form-select"
+												bind:value={into}
+												required={cur.orders > 0}
+											>
+												<option value="">{cur.orders ? "Choose a vendor" : "Don’t merge"}</option>
+												{#each others as v (v.id)}
+													<option value={v.id}>{v.name}</option>
+												{/each}
+											</select>
+											<div class="form-text">
+												Orders, emails and “Emails come from” move there. Its instructions stay as
+												they are.
+											</div>
+										</div>
+									{/if}
+									<button
+										type="submit"
+										class="btn btn-outline-danger"
+										disabled={busy || (cur.orders > 0 && !into)}>Remove {cur.name}</button
+									>
+								</form>
+							{/if}
+						</div>
+					</section>
+				{/if}
 			</div>
 		</div>
 	{/if}

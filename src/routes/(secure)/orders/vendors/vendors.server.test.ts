@@ -45,6 +45,12 @@ describe("vendors access", () => {
 		expect(await instructions()).toBe("");
 	});
 
+	it("lets only an admin remove a vendor", async () => {
+		await expect(actions.remove(event("mentor"))).rejects.toMatchObject({ status: 403 });
+		expect(await actions.remove(event("admin"))).toEqual({ removed: "Removed AndyMark." });
+		expect(await db.select().from(table.orderVendors)).toEqual([]);
+	});
+
 	it("saves for an admin with their name and reports the notice", async () => {
 		const r = await actions.save(event("admin"));
 		expect(r).toMatchObject({ notice: "Saved for AndyMark. New emails will be read this way." });

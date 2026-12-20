@@ -2,12 +2,13 @@ import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { checkTotal } from "$lib/orders/totals";
 import { compareReading, type OrderSnapshot } from "$lib/orders/compare";
 import { formatCents, localDate, shortDate } from "$lib/orders/format";
-import { compactKey } from "$lib/orders/text";
+import { compactKey, listed, orderKey } from "$lib/orders/text";
 import type { Reading } from "$lib/orders/types";
 import type { DbInstance } from "$lib/server/db";
-import { orderEmailAttachments, orderEmails, orderVendors } from "$lib/server/db/schema";
-import { inChunks } from "./batch";
+import { orderEmailAttachments, orderEmails, orders, orderVendors } from "$lib/server/db/schema";
+import { inChunks, runBatch } from "./batch";
 import { readEmail, type ReaderAi } from "./reader";
+import { vendorNameKey } from "./store";
 import { parseSources } from "./vendorMatch";
 import { claimIsFree, namedVendor, senderVendor, TO_REVIEW } from "./waiting";
 
@@ -39,6 +40,7 @@ export type VendorRow = {
 	changedAt: Date | null;
 	/** Emails held for review or unreadable that no person has handled. */
 	waiting: number;
+	orders: number;
 };
 
 type Known = { id: string; nameKey: string; emailSources: string };
@@ -64,7 +66,7 @@ const waitingWithoutVendor = (db: DbInstance) =>
 		.where(and(isNull(orderEmails.vendorId), isWaiting));
 
 export async function loadVendors(db: DbInstance): Promise<VendorRow[]> {
-	const [vendors, counts, unassigned] = await Promise.all([
+	const [vendors, counts, unassigned, ordered] = await Promise.all([
 		db
 			.select()
 			.from(orderVendors)
@@ -74,8 +76,13 @@ export async function loadVendors(db: DbInstance): Promise<VendorRow[]> {
 			.from(orderEmails)
 			.where(isWaiting)
 			.groupBy(orderEmails.vendorId),
-		waitingWithoutVendor(db)
+		waitingWithoutVendor(db),
+		db
+			.select({ vendorId: orders.vendorId, n: sql<number>`count(*)` })
+			.from(orders)
+			.groupBy(orders.vendorId)
 	]);
+	const orderCounts = new Map(ordered.map((c) => [c.vendorId, Number(c.n)]));
 	const waiting = new Map(counts.map((c) => [c.vendorId, Number(c.n)]));
 	for (const email of unassigned) {
 		const id = vendorIdOf(email, vendors);
@@ -88,7 +95,8 @@ export async function loadVendors(db: DbInstance): Promise<VendorRow[]> {
 		instructions: v.instructions,
 		changedBy: v.changedBy,
 		changedAt: v.changedAt,
-		waiting: waiting.get(v.id) ?? 0
+		waiting: waiting.get(v.id) ?? 0,
+		orders: orderCounts.get(v.id) ?? 0
 	}));
 }
 
@@ -183,6 +191,96 @@ export const savedNotice = (name: string, waiting: number): string =>
 	(waiting
 		? `New emails and the ${waiting} waiting for review will be read this way.`
 		: "New emails will be read this way.");
+
+export type RemoveResult =
+	| { ok: true; name: string; moved: number; into: string | null }
+	| { ok: false; status: number; message: string };
+
+/**
+ * Removes a vendor added by mistake. One with orders is merged into `into`: its orders, emails and
+ * senders move there, and stored readings take that name so later emails still find the orders.
+ */
+export async function removeVendor(
+	db: DbInstance,
+	input: { id: string; into: string; by: string },
+	now = new Date()
+): Promise<RemoveResult> {
+	const vendors = await db.select().from(orderVendors);
+	const vendor = vendors.find((v) => v.id === input.id);
+	if (!vendor) return { ok: false, status: 404, message: UNKNOWN_VENDOR };
+	const into = vendors.find((v) => v.id === input.into && v.id !== vendor.id);
+	const owned = await db.select().from(orders).where(eq(orders.vendorId, vendor.id));
+	if (!into && (input.into || owned.length)) {
+		return { ok: false, status: 400, message: "Choose the vendor to move its orders to." };
+	}
+
+	const drop = db.delete(orderVendors).where(eq(orderVendors.id, vendor.id));
+	if (!into) {
+		await runBatch(db, [
+			db.update(orderEmails).set({ vendorId: null }).where(eq(orderEmails.vendorId, vendor.id)),
+			drop
+		]);
+		return { ok: true, name: vendor.name, moved: 0, into: null };
+	}
+
+	const moved = owned.map((o) => ({ ...o, key: orderKey(into.name, o.orderNumber) }));
+	const clashes: string[] = [];
+	for (const keys of inChunks(moved.flatMap((o) => o.key ?? []))) {
+		const rows = await db.select().from(orders).where(inArray(orders.orderKey, keys));
+		clashes.push(...rows.map((o) => o.orderNumber ?? ""));
+	}
+	if (clashes.length) {
+		const which = `${clashes.length === 1 ? "order" : "orders"} ${listed(clashes)}`;
+		return {
+			ok: false,
+			status: 409,
+			message: `Both ${vendor.name} and ${into.name} have ${which}. Open its email, change the vendor there, save, then try again.`
+		};
+	}
+
+	const renamed = (
+		await db.select({ id: orderEmails.id, readings: orderEmails.readings }).from(orderEmails)
+	).flatMap(({ id, readings }) => {
+		const isOld = (r: Reading) => vendorNameKey(r.vendor) === vendor.nameKey;
+		if (!readings.some(isOld)) return [];
+		return {
+			id,
+			readings: readings.map((r) => (isOld(r) ? { ...r, vendor: into.name } : r))
+		};
+	});
+	const emailSources = [
+		...new Set([...parseSources(into.emailSources), ...parseSources(vendor.emailSources)])
+	].join(", ");
+
+	await runBatch(db, [
+		...moved.map((o) =>
+			db
+				.update(orders)
+				.set({ vendorId: into.id, orderKey: o.key, version: o.version + 1, updatedAt: now })
+				.where(eq(orders.id, o.id))
+		),
+		// The new version makes a review form opened before this ask to be reloaded.
+		...renamed.map((e) =>
+			db
+				.update(orderEmails)
+				.set({ readings: e.readings, version: sql`${orderEmails.version} + 1` })
+				.where(eq(orderEmails.id, e.id))
+		),
+		db.update(orderEmails).set({ vendorId: into.id }).where(eq(orderEmails.vendorId, vendor.id)),
+		db
+			.update(orderVendors)
+			.set({ emailSources, changedBy: input.by, changedAt: now })
+			.where(eq(orderVendors.id, into.id)),
+		drop
+	]);
+	return { ok: true, name: vendor.name, moved: moved.length, into: into.name };
+}
+
+/** The notice shown after a removal. */
+export const removedNotice = (name: string, moved: number, into: string | null): string =>
+	into && moved
+		? `Removed ${name} and moved ${moved} ${moved === 1 ? "order" : "orders"} to ${into}.`
+		: `Removed ${name}.`;
 
 export type TrialResult = {
 	emailId: string;

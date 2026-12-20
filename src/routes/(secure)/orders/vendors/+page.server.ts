@@ -4,6 +4,8 @@ import { displayName, requireOrdersAdmin, requireOrdersUser } from "$lib/server/
 import {
 	changedLine,
 	loadVendors,
+	removedNotice,
+	removeVendor,
 	MAX_INSTRUCTIONS,
 	tooLong,
 	UNKNOWN_VENDOR,
@@ -31,7 +33,8 @@ export const load = (async ({ locals, url }) => {
 			from: v.emailSources,
 			text: v.instructions,
 			by: changedLine(v, today),
-			waiting: v.waiting
+			waiting: v.waiting,
+			orders: v.orders
 		}))
 	};
 }) satisfies PageServerLoad;
@@ -57,6 +60,17 @@ export const actions = {
 		});
 		if (!result.ok) return fail(result.status, { message: result.message, from, text });
 		return { notice: savedNotice(result.name, result.waiting), from: result.emailSources };
+	},
+	remove: async ({ locals, request }) => {
+		const admin = requireOrdersAdmin(locals);
+		const form = await request.formData();
+		const result = await removeVendor(locals.db, {
+			id: String(form.get("id") ?? ""),
+			into: String(form.get("into") ?? ""),
+			by: await displayName(locals.db, admin)
+		});
+		if (!result.ok) return fail(result.status, { message: result.message });
+		return { removed: removedNotice(result.name, result.moved, result.into) };
 	},
 	try: async ({ locals, request, platform }) => {
 		requireOrdersAdmin(locals);

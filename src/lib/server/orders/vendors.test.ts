@@ -3,7 +3,7 @@ import type { DbInstance } from "$lib/server/db";
 import * as table from "$lib/server/db/schema";
 import type { Reading } from "$lib/orders/types";
 import { createTestDb } from "./testDb";
-import { loadVendors, saveVendor, savedNotice, tryInstructions } from "./vendors";
+import { loadVendors, removeVendor, saveVendor, savedNotice, tryInstructions } from "./vendors";
 
 const NOW = new Date("2026-12-18T15:00:00Z");
 let db: DbInstance;
@@ -296,5 +296,80 @@ describe("tryInstructions", () => {
 		expect(await tryInstructions({ db, env: { AI: ai } }, { id: "am", instructions: "" })).toEqual(
 			[]
 		);
+	});
+});
+
+describe("removeVendor", () => {
+	const order = (id: string, vendorId: string, number: string | null) =>
+		db.insert(table.orders).values({
+			id,
+			vendorId,
+			orderNumber: number,
+			orderKey: number ? `${vendorId === "am" ? "andymark" : "rev"}/${number.toLowerCase()}` : null,
+			createdAt: NOW,
+			updatedAt: NOW
+		});
+	const remove = (over: object = {}) =>
+		removeVendor(db, { id: "am", into: "", by: "Alex", ...over }, NOW);
+	const names = async () => (await loadVendors(db)).map((v) => v.name);
+	const emails = () => db.select().from(table.orderEmails);
+
+	it("counts each vendor's orders", async () => {
+		await order("o1", "am", "1");
+		expect((await loadVendors(db)).map((v) => v.orders)).toEqual([1, 0]);
+	});
+
+	it("deletes a vendor without orders and leaves its emails without a vendor", async () => {
+		await email("e1", "Not an order");
+		expect(await remove()).toMatchObject({ ok: true, name: "AndyMark", moved: 0, into: null });
+		expect(await names()).toEqual(["REV"]);
+		expect((await emails())[0]).toMatchObject({ vendorId: null, status: "Not an order" });
+	});
+
+	it("needs a vendor to move orders to", async () => {
+		await order("o1", "am", "1");
+		for (const into of ["", "am", "nope"]) {
+			expect(await remove({ into })).toMatchObject({ ok: false, status: 400 });
+		}
+		expect(await names()).toEqual(["AndyMark", "REV"]);
+	});
+
+	it("moves orders, emails, sources and read names to the other vendor", async () => {
+		await order("o1", "am", "S-1");
+		await order("o2", "am", null);
+		await email("e1", "Read", { readings: [reading(), reading({ vendor: "Other" })] });
+		expect(await remove({ into: "rev" })).toMatchObject({ ok: true, moved: 2, into: "REV" });
+
+		const [rev, ...rest] = await loadVendors(db);
+		expect(rest).toEqual([]);
+		expect(rev).toMatchObject({
+			orders: 2,
+			emailSources: "rev.com, andymark.com",
+			changedBy: "Alex"
+		});
+		const moved = await db.select().from(table.orders).orderBy(table.orders.id);
+		expect(moved.map((o) => [o.vendorId, o.orderKey, o.version])).toEqual([
+			["rev", "rev/s1", 1],
+			["rev", null, 1]
+		]);
+		const [e] = await emails();
+		expect(e).toMatchObject({ vendorId: "rev", version: 2 });
+		expect(e.readings.map((r) => r.vendor)).toEqual(["REV", "Other"]);
+	});
+
+	it("refuses when both have the same order number, changing nothing", async () => {
+		await order("o1", "am", "7");
+		await order("o2", "rev", "7");
+		expect(await remove({ into: "rev" })).toEqual({
+			ok: false,
+			status: 409,
+			message:
+				"Both AndyMark and REV have order 7. Open its email, change the vendor there, save, then try again."
+		});
+		expect(await names()).toEqual(["AndyMark", "REV"]);
+	});
+
+	it("says so when the vendor is already gone", async () => {
+		expect(await remove({ id: "nope" })).toMatchObject({ ok: false, status: 404 });
 	});
 });
