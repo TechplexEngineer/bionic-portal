@@ -92,6 +92,7 @@ ONE ENTRY PER ORDER NUMBER
 - Give each order number exactly one entry. An email may hold several orders (Amazon often does); return one entry for each. If the email gives one order number twice, merge it into one entry.
 - A shipping email that only has a tracking number and an order number is one entry of kind "shipping" with no items.
 - McMaster-Carr: order_number is the Purchase Order (a date and a name, like 0127JSMITH), never the McMaster-Carr number or the invoice number. Some of its emails show it only in an attachment or an attachment's file name.
+- AutomationDirect: order_number is the PO number (like CCREF12345678), never the web reference or the number labelled "Order Number".
 - List every tracking number in parcels, with its carrier (UPS, FedEx, USPS, DHL, Amazon...). One order can have several parcels. Do not invent a carrier; leave it blank if the email does not say.
 - Set delivered to true only when the email says the package has been delivered.
 

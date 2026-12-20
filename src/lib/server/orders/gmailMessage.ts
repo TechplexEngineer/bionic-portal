@@ -236,6 +236,18 @@ function isInline(part: GmailPart): boolean {
 	return header(part, "Content-ID") !== "";
 }
 
+/**
+ * Whether `full` has a part number, price or other number that `text` does not. Only digits count,
+ * so "(800) 555-0100" and "800-555-0100" are the same; web addresses are left out.
+ */
+const lacksNumbers = (text: string, full: string): boolean => {
+	const digits = (s: string) => s.replace(/\D/g, "");
+	const withoutLinks = (s: string) => s.replace(/https?:\/\/\S+/g, " ");
+	const known = digits(withoutLinks(text));
+	const numbers = withoutLinks(full).match(/[\w.,/-]*\d[\w.,/-]*/g) ?? [];
+	return numbers.map(digits).some((n) => n.length >= 3 && !known.includes(n));
+};
+
 export function parseMessage(message: GmailMessage): ParsedMessage {
 	const root = message.payload;
 	const plain: string[] = [];
@@ -277,7 +289,8 @@ export function parseMessage(message: GmailMessage): ParsedMessage {
 	// Some vendors send a plain part that only holds a dot or "view this in HTML".
 	const isBlank = !/[\p{L}\p{N}]/u.test(plainText);
 	const isStub = plainText.length < 200 && htmlText.length > plainText.length * 4;
-	const bodyText = isBlank || isStub ? htmlText : plainText;
+	const isPartial = lacksNumbers(plainText, htmlText) && !lacksNumbers(htmlText, plainText);
+	const bodyText = isBlank || isStub || isPartial ? htmlText : plainText;
 
 	const internal = Number(message.internalDate);
 	let receivedAt =

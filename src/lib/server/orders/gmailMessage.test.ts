@@ -39,6 +39,24 @@ describe("parseMessage", () => {
 			expect(parsed.bodyText).toMatch(/^Your order number is 1001\./);
 		}
 	});
+	it("uses the HTML when only it has the items, but not when each has something", () => {
+		const bodyOf = (plain: string, html: string) =>
+			parseMessage(
+				message({
+					mimeType: "multipart/alternative",
+					parts: [text("text/plain", plain), text("text/html", html)]
+				})
+			).bodyText;
+		const plain =
+			"Order 5551001 has shipped. Call 800-555-0100.\nItem Qty\n( https://shop.example/a/777888 )";
+		const html = "<p>Order 5551001 has shipped. Call (800) 555-0100.</p>";
+		expect(bodyOf(plain, `${html}<p>Connector 431-612</p>`)).toContain("431-612");
+		expect(bodyOf(plain, html)).toContain("Item Qty");
+		// Prices with small raised cents lose their point in the HTML, and long names are cut.
+		expect(bodyOf("Board CP2102, 15.99", "<p>Board...</p><p>$15<sup>99</sup> 4417</p>")).toContain(
+			"15.99"
+		);
+	});
 	it("fetches a large HTML body when the plain text is only a dot", () => {
 		const parsed = parseMessage(
 			message({
