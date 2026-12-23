@@ -7,6 +7,7 @@ import { saveConnection } from "./gmail";
 import { loadEmail, saveReview } from "./review";
 import { lastChecked, processEmail, rereadEmail, syncOrders, type SyncDeps } from "./sync";
 import { createTestDb } from "./testDb";
+import { saveVendor } from "./vendors";
 
 // The real thing, wrapped so one test can stand in for an order that changes mid-write.
 vi.mock("./apply", async (importOriginal) => {
@@ -765,7 +766,7 @@ describe("processEmail", () => {
 		};
 		const held = await named("Thrifty Bot", "S-2");
 		expect(held.reason).toBe(
-			"This email comes from Swyft, but it names Thrifty Bot as the vendor. Check the vendor, then save."
+			"This email comes from Swyft, but it names Thrifty Bot as the vendor. Check the vendor, then save. If emails from this sender are always Swyft orders, an admin can turn that on for Swyft under Vendors."
 		);
 		expect(await orders()).toHaveLength(1);
 
@@ -794,7 +795,7 @@ describe("processEmail", () => {
 		expect(await processEmail(deps, id)).toBe("Needs review");
 		expect(await reload(id)).toMatchObject({
 			reason:
-				"This email comes from REV Robotics, but it names AndyMark as the vendor. Check the vendor, then save.",
+				"This email comes from REV Robotics, but it names AndyMark as the vendor. Check the vendor, then save. If emails from this sender are always REV Robotics orders, an admin can turn that on for REV Robotics under Vendors.",
 			result: "Vendor not clear",
 			vendorId: rev.id,
 			readings: [{ vendor: "AndyMark, Inc." }]
@@ -802,6 +803,27 @@ describe("processEmail", () => {
 		expect(asks).toHaveLength(1);
 		expect(await orders()).toEqual([]);
 		expect((await loadEmail(db, id))!.reason).toContain("it names AndyMark as the vendor");
+	});
+
+	it("uses the sender's vendor whatever the email names when an admin said so", async () => {
+		const rev = await addVendor("REV Robotics", "revrobotics.com", "");
+		await addVendor("AndyMark", "andymark.com", "");
+		reply = () => [answer("S-1", { vendor: "AndyMark" }), answer("S-2", { vendor: "Someone" })];
+		const { id } = await addEmail();
+		expect(await processEmail(deps, id)).toBe("Needs review");
+
+		const saved = { id: rev.id, emailSources: "revrobotics.com", instructions: "", by: "Jo" };
+		expect(await saveVendor(db, { ...saved, senderDecides: true })).toMatchObject({ waiting: 1 });
+		expect(await processEmail(deps, id)).toBe("Read");
+		expect((await reload(id)).readings.map((r) => r.vendor)).toEqual([rev.name, rev.name]);
+
+		const forwarded = await addEmail({
+			fromAddress: "coach@team.org",
+			bodyText: forward("orders@mail.revrobotics.com")
+		});
+		reply = () => [answer("S-3", { vendor: "AndyMark" })];
+		expect(await processEmail(deps, forwarded.id)).toBe("Read");
+		expect((await orders()).map((o) => o.vendorId)).toEqual([rev.id, rev.id, rev.id]);
 	});
 
 	const forward = (from: string) =>

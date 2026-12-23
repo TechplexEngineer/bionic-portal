@@ -45,12 +45,12 @@ function readingDoubt(reading: Reading): Doubt | null {
 
 /**
  * A known sender fills in the vendor's name where it is missing or only written differently, so one
- * vendor read under two names doesn't make two orders. Any other name is a doubt: a shop system can
- * send for several vendors.
+ * vendor read under two names doesn't make two orders. Any other name is a doubt, since a shop system
+ * can send for several vendors, unless an admin said that this sender decides.
  */
 export function settleVendor(
 	readings: Reading[],
-	sender: Pick<Vendor, "name" | "nameKey"> | null,
+	sender: Pick<Vendor, "name" | "nameKey" | "senderDecides"> | null,
 	vendors: Pick<Vendor, "name" | "nameKey">[]
 ): { readings: Reading[]; doubt: Doubt | null } {
 	const unknown = vendorNameKey(UNKNOWN_VENDOR);
@@ -60,6 +60,7 @@ export function settleVendor(
 	let doubt: Doubt | null = null;
 	const settled = readings.map((reading) => {
 		if (reading.type === "none") return reading;
+		if (sender.senderDecides) return { ...reading, vendor: sender.name };
 		const name = vendorOf(reading);
 		const key = vendorNameKey(name);
 		const known = vendors.find((v) => v.nameKey === key && v.nameKey !== sender.nameKey);
@@ -67,7 +68,7 @@ export function settleVendor(
 			return { ...reading, vendor: sender.name };
 		}
 		doubt ??= review(
-			`This email comes from ${sender.name}, but it names ${known?.name ?? name} as the vendor. Check the vendor, then save.`,
+			`This email comes from ${sender.name}, but it names ${known?.name ?? name} as the vendor. Check the vendor, then save. If emails from this sender are always ${sender.name} orders, an admin can turn that on for ${sender.name} under Vendors.`,
 			"Vendor not clear"
 		);
 		return reading;

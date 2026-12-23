@@ -57,6 +57,15 @@ describe("vendors access", () => {
 		expect(await instructions()).toBe("Hi");
 	});
 
+	it("saves the checkbox, which a form leaves out when it is off", async () => {
+		const decides = async () => (await db.select().from(table.orderVendors))[0].senderDecides;
+		await actions.save(event("admin", { senderDecides: "on" }));
+		expect(await decides()).toBe(true);
+		expect(await load(event("admin"))).toMatchObject({ vendors: [{ senderDecides: true }] });
+		await actions.save(event("admin"));
+		expect(await decides()).toBe(false);
+	});
+
 	it("keeps what was typed when validation fails", async () => {
 		const r = await actions.save(event("admin", { from: "nope!", text: "Typed" }));
 		expect(r).toMatchObject({ status: 400, data: { from: "nope!", text: "Typed" } });

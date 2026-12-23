@@ -60,7 +60,14 @@ beforeEach(async () => {
 const save = (over: object = {}) =>
 	saveVendor(
 		db,
-		{ id: "am", emailSources: "andymark.com", instructions: "Use Qty.", by: "Alex Chen", ...over },
+		{
+			id: "am",
+			emailSources: "andymark.com",
+			instructions: "Use Qty.",
+			senderDecides: false,
+			by: "Alex Chen",
+			...over
+		},
 		NOW
 	);
 
@@ -70,6 +77,15 @@ describe("saveVendor", () => {
 		expect(r).toMatchObject({ ok: true, emailSources: "andymark.com, orders@andymark.net" });
 		const [v] = await loadVendors(db);
 		expect(v).toMatchObject({ instructions: "Use Qty.", changedBy: "Alex Chen", changedAt: NOW });
+	});
+
+	it("stores whether the sender decides the vendor, off until someone turns it on", async () => {
+		const decides = async () => (await loadVendors(db)).map((v) => v.senderDecides);
+		expect(await decides()).toEqual([false, false]);
+		await save({ senderDecides: true });
+		expect(await decides()).toEqual([true, false]);
+		await save({ senderDecides: false });
+		expect(await decides()).toEqual([false, false]);
 	});
 
 	it("refuses a source another vendor uses, and bad sources, keeping the old values", async () => {

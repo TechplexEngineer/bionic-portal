@@ -35,6 +35,7 @@ export type VendorRow = {
 	id: string;
 	name: string;
 	emailSources: string;
+	senderDecides: boolean;
 	instructions: string;
 	changedBy: string | null;
 	changedAt: Date | null;
@@ -92,6 +93,7 @@ export async function loadVendors(db: DbInstance): Promise<VendorRow[]> {
 		id: v.id,
 		name: v.name,
 		emailSources: v.emailSources,
+		senderDecides: v.senderDecides,
 		instructions: v.instructions,
 		changedBy: v.changedBy,
 		changedAt: v.changedAt,
@@ -122,7 +124,13 @@ const failed = (status: number, message: string): SaveResult => ({ ok: false, st
 
 export async function saveVendor(
 	db: DbInstance,
-	input: { id: string; emailSources: string; instructions: string; by: string },
+	input: {
+		id: string;
+		emailSources: string;
+		senderDecides: boolean;
+		instructions: string;
+		by: string;
+	},
 	now = new Date()
 ): Promise<SaveResult> {
 	const instructions = input.instructions.trim();
@@ -153,7 +161,13 @@ export async function saveVendor(
 	const emailSources = sources.join(", ");
 	const saved = await db
 		.update(orderVendors)
-		.set({ emailSources, instructions, changedBy: input.by, changedAt: now })
+		.set({
+			emailSources,
+			senderDecides: input.senderDecides,
+			instructions,
+			changedBy: input.by,
+			changedAt: now
+		})
 		.where(eq(orderVendors.id, vendor.id))
 		.returning({ id: orderVendors.id });
 	if (!saved.length) return failed(404, UNKNOWN_VENDOR);

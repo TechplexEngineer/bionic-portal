@@ -11,6 +11,7 @@
 	const cur = $derived(data.vendors.find((v) => v.id === data.currentId) ?? null);
 
 	let from = $state("");
+	let senderDecides = $state(false);
 	let text = $state("");
 	let notice = $state("");
 	let message = $state("");
@@ -28,6 +29,7 @@
 			shownId = c.id;
 			untrack(() => {
 				from = c.from;
+				senderDecides = c.senderDecides;
 				text = c.text;
 				notice = message = into = "";
 				tried = null;
@@ -35,7 +37,12 @@
 		}
 	});
 
-	const unchanged = $derived(!!cur && text.trim() === cur.text && from.trim() === cur.from);
+	const unchanged = $derived(
+		!!cur &&
+			text.trim() === cur.text &&
+			from.trim() === cur.from &&
+			senderDecides === cur.senderDecides
+	);
 	const changed = $derived((tried ?? []).filter((r) => r.state === "changed").length);
 	const triedLine = $derived(
 		`Tried on ${tried?.length ?? 0}${tried?.length === 1 ? " email: " : " emails: "}${changed ? `${changed} would change` : "no changes"}`
@@ -162,7 +169,14 @@
 						{#if !data.isAdmin}
 							<dl class="mb-0">
 								<dt>Emails come from</dt>
-								<dd class="mb-3">{cur.from || "None yet."}</dd>
+								<dd class="mb-3">
+									{cur.from || "None yet."}
+									{#if cur.senderDecides}
+										<div class="text-body-secondary">
+											Always used for emails from these senders.
+										</div>
+									{/if}
+								</dd>
 								<dt>Instructions for reading these emails</dt>
 								<dd class="mb-3">{cur.text || "None yet."}</dd>
 							</dl>
@@ -185,6 +199,24 @@
 									/>
 									<div id="v-from-help" class="form-text">
 										Separate several addresses or domains with commas.
+									</div>
+									<div class="form-check mt-2">
+										<input
+											id="v-decides"
+											name="senderDecides"
+											type="checkbox"
+											class="form-check-input"
+											bind:checked={senderDecides}
+											onchange={edited}
+											aria-describedby="v-decides-help"
+										/>
+										<label class="form-check-label" for="v-decides"
+											>Always use this vendor for emails from these senders</label
+										>
+										<div id="v-decides-help" class="form-text">
+											Even when an email names another vendor. Leave this off for a shop system that
+											sends for several vendors.
+										</div>
 									</div>
 								</div>
 								<div class="mb-3">
