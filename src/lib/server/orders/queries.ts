@@ -41,6 +41,7 @@ export type OrderView = {
 	receipt: { emailId: string; attachmentId: string } | null;
 	correctEmailId: string | null;
 	canMarkArrived: boolean;
+	canUndoArrived: boolean;
 };
 
 type Viewer = { isAdmin: boolean; name: string };
@@ -258,7 +259,8 @@ export async function loadOrderList(
 			receipt: sources.map((e) => pdfOf.get(e.id)).find((pdf) => pdf) ?? null,
 			correctEmailId: sources[0]?.id ?? null,
 			// Even with a parcel: tracking for backfilled orders is often gone, so a person decides.
-			canMarkArrived: shown !== "Delivered"
+			canMarkArrived: shown !== "Delivered",
+			canUndoArrived: order.arrivedBy !== null
 		};
 	});
 	return { orders: views, hasOlder };
