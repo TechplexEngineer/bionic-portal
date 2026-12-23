@@ -257,8 +257,8 @@ export async function loadOrderList(
 			emails: emails.map(({ id, at, subject, did }) => ({ id, day: localDate(at), subject, did })),
 			receipt: sources.map((e) => pdfOf.get(e.id)).find((pdf) => pdf) ?? null,
 			correctEmailId: sources[0]?.id ?? null,
-			// A parcel speaks for itself until the carrier goes quiet.
-			canMarkArrived: shown !== "Delivered" && (!boxes.length || shown === "Unknown")
+			// Even with a parcel: tracking for backfilled orders is often gone, so a person decides.
+			canMarkArrived: shown !== "Delivered"
 		};
 	});
 	return { orders: views, hasOlder };

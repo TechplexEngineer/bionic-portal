@@ -245,8 +245,33 @@ describe("loadOrderList", () => {
 			{ label: "Parcel …567893", url: null, note: "Waiting for the carrier" }
 		]);
 		expect(order.note).toBe("");
-		expect(order.canMarkArrived).toBe(false);
 	});
+
+	it.each(["Placed", "Shipped"])(
+		"lets a %s order be marked as arrived whatever its parcel says",
+		async (status) => {
+			await addOrder("o", "AndyMark", "2026-12-11", [], { status });
+			await db.insert(table.orderParcels).values({
+				orderId: "o",
+				carrier: "UPS",
+				trackingNumber: "1Z9991",
+				trackingKey: "1z9991",
+				status: "in_transit",
+				createdAt: NOW,
+				carrierUpdatedAt: NOW
+			});
+			const [order] = (await loadOrderList(db, base)).orders;
+			expect(order).toMatchObject({ shown: status, canMarkArrived: true });
+
+			await db.update(table.orders).set({ status: "Delivered", arrivedBy: "Maya" });
+			const [arrived] = (await loadOrderList(db, base)).orders;
+			expect(arrived).toMatchObject({
+				group: "Delivered",
+				note: "Arrived, marked by Maya",
+				canMarkArrived: false
+			});
+		}
+	);
 
 	it("tells the order's email history, its receipt and the email to correct", async () => {
 		await addOrder("o", "AndyMark", "2026-12-11");

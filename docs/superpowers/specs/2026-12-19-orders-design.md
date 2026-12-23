@@ -26,7 +26,8 @@ order, follows the parcels, and lets the team request parts.
   Placed for more than 14 days with no parcel, or Shipped with no parcel update for more than 45 days.
 - Groups: "Not here yet", "Delivered", and "No delivery update" for Unknown orders older than 60 days.
 - An order can have several parcels. It is Delivered when every known parcel is.
-- Orders without tracking can be closed by an admin with "Mark as arrived".
+- An admin can close any order that is not Delivered with "Mark as arrived", tracked or not. That overrides
+  its parcels: later emails and carrier updates don't change the status.
 - The page lists the last 12 months, with "Show older orders". Search always covers everything.
 
 ## Reading email
