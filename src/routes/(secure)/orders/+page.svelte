@@ -56,10 +56,12 @@
 	}
 
 	/** The button that was pressed is gone, and its row may be in another group or filtered out. */
-	async function showArrived(id: string, vendor: string) {
+	async function showArrived(id: string, vendor: string, arrived: boolean) {
 		announced = "";
 		await tick();
-		announced = `${vendor} order marked as arrived.`;
+		announced = arrived
+			? `${vendor} order marked as arrived.`
+			: `${vendor} order is no longer marked as arrived.`;
 		const button =
 			document.getElementById(`order-${id}`)?.querySelector("button") ??
 			filters?.querySelector<HTMLElement>("[aria-pressed=true]");
@@ -149,7 +151,7 @@
 								? (form.message ?? "")
 								: ""}
 							ontoggle={() => (openId = order.id === openId ? null : order.id)}
-							onarrived={() => showArrived(order.id, order.vendor)}
+							onarrived={(arrived) => showArrived(order.id, order.vendor, arrived)}
 						/>
 					{/each}
 				</div>

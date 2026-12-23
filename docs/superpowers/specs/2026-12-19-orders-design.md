@@ -28,6 +28,7 @@ order, follows the parcels, and lets the team request parts.
 - An order can have several parcels. It is Delivered when every known parcel is.
 - An admin can close any order that is not Delivered with "Mark as arrived", tracked or not. That overrides
   its parcels: later emails and carrier updates don't change the status.
+  "Undo arrival" takes the mark back, and the order gets the status its parcels and emails give it then.
 - The page lists the last 12 months, with "Show older orders". Search always covers everything.
 
 ## Reading email

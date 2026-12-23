@@ -3,6 +3,7 @@ import { and, eq, ne, sql } from "drizzle-orm";
 import { today as newYorkToday } from "$lib/orders/format";
 import { orders } from "$lib/server/db/schema";
 import { displayName, requireOrdersAdmin, requireOrdersUser } from "$lib/server/orders/access";
+import { undoArrived } from "$lib/server/orders/arrival";
 import { refreshParcels } from "$lib/server/orders/easypost";
 import { loadOrderList, loadParts } from "$lib/server/orders/queries";
 import { syncOrders } from "$lib/server/orders/sync";
@@ -32,12 +33,12 @@ export const actions = {
 	arrived: async ({ locals, request }) => {
 		const admin = requireOrdersAdmin(locals);
 		const orderId = String((await request.formData()).get("id") ?? "");
+		// `updatedAt` stays, so that undoing this doesn't make a quiet order look fresh.
 		const changed = await locals.db
 			.update(orders)
 			.set({
 				status: "Delivered",
 				arrivedBy: await displayName(locals.db, admin),
-				updatedAt: new Date(),
 				version: sql`${orders.version} + 1`
 			})
 			.where(and(eq(orders.id, orderId), ne(orders.status, "Delivered")))
@@ -49,5 +50,14 @@ export const actions = {
 			});
 		}
 		return { orderId };
+	},
+	undoArrived: async ({ locals, request }) => {
+		requireOrdersAdmin(locals);
+		const orderId = String((await request.formData()).get("id") ?? "");
+		if (await undoArrived(locals.db, orderId)) return { orderId };
+		return fail(409, {
+			orderId,
+			message: "This order changed or is no longer marked as arrived. Reload to see it."
+		});
 	}
 } satisfies Actions;

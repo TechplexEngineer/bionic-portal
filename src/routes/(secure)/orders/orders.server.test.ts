@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { DbInstance } from "$lib/server/db";
 import * as table from "$lib/server/db/schema";
+import type { Reading } from "$lib/orders/types";
 import { addUser, createTestDb } from "$lib/server/orders/testDb";
 import { actions, load } from "./+page.server";
 import { load as layoutLoad } from "./+layout.server";
@@ -59,7 +60,8 @@ describe("orders access", () => {
 		["page load", (e) => load(e)],
 		["layout load", (e) => layoutLoad(e)],
 		["check", (e) => actions.check(e)],
-		["arrived", (e) => actions.arrived(e)]
+		["arrived", (e) => actions.arrived(e)],
+		["undoArrived", (e) => actions.undoArrived(e)]
 	];
 	it.each(calls)("refuses parents and signed-out visitors: %s", async (_, call) => {
 		const run = async (role: string | null) => call(event(role, { id: "Placed" }));
@@ -73,6 +75,9 @@ describe("orders access", () => {
 		async (role) => {
 			await expect(actions.check(event(role))).rejects.toMatchObject({ status: 403 });
 			await expect(actions.arrived(event(role, { id: "Placed" }))).rejects.toMatchObject({
+				status: 403
+			});
+			await expect(actions.undoArrived(event(role, { id: "Delivered" }))).rejects.toMatchObject({
 				status: 403
 			});
 			expect(syncOrders).not.toHaveBeenCalled();
@@ -149,6 +154,96 @@ describe("arrived", () => {
 		}
 		expect(await statuses()).toEqual([
 			["Placed", "Delivered", name, 1],
+			["Delivered", "Delivered", null, 0]
+		]);
+	});
+});
+
+describe("undoArrived", () => {
+	const mark = () => actions.arrived(event("admin", { id: "Placed" }));
+	const undo = (id = "Placed") => actions.undoArrived(event("admin", { id }));
+	const order = async () => (await db.select().from(table.orders)).find((o) => o.id === "Placed")!;
+	const addParcel = (trackingKey: string, status: string) =>
+		db.insert(table.orderParcels).values({
+			orderId: "Placed",
+			trackingNumber: trackingKey,
+			trackingKey,
+			status,
+			createdAt: NOW
+		});
+	async function addEmail(over: Partial<Reading>, applied = true) {
+		const reading: Reading = {
+			type: "shipping",
+			vendor: "V",
+			orderNumber: "",
+			orderDate: null,
+			items: [],
+			shippingCents: null,
+			taxCents: null,
+			discountCents: null,
+			totalCents: null,
+			parcels: [],
+			delivered: false,
+			...over
+		};
+		const id = crypto.randomUUID();
+		await db.insert(table.orderEmails).values({
+			id,
+			gmailId: id,
+			fromAddress: "a@example.com",
+			subject: "s",
+			receivedAt: NOW,
+			bodyText: "",
+			status: "Read",
+			readings: [reading],
+			createdAt: NOW
+		});
+		await db
+			.insert(table.orderEmailLinks)
+			.values({ emailId: id, orderId: "Placed", did: "x", applied });
+	}
+
+	it("puts the order back as it was, however long it had been quiet", async () => {
+		await mark();
+		expect(await undo()).toEqual({ orderId: "Placed" });
+		expect(await order()).toMatchObject({
+			status: "Placed",
+			arrivedBy: null,
+			version: 2,
+			updatedAt: new Date(0)
+		});
+	});
+
+	it("goes by the parcels, also when the carrier spoke after the mark", async () => {
+		await addParcel("a", "delivered");
+		await addParcel("b", "in_transit");
+		await mark();
+		await undo();
+		expect(await order()).toMatchObject({ status: "Shipped", arrivedBy: null });
+
+		await mark();
+		await db.update(table.orderParcels).set({ status: "delivered" });
+		await undo();
+		expect(await order()).toMatchObject({ status: "Delivered", arrivedBy: null });
+	});
+
+	it("goes by the emails that were used when there is no parcel", async () => {
+		await addEmail({ type: "shipping" });
+		await addEmail({ delivered: true }, false);
+		await mark();
+		await undo();
+		expect(await order()).toMatchObject({ status: "Shipped", arrivedBy: null });
+	});
+
+	it("refuses an order nobody marked as arrived", async () => {
+		for (const id of ["Placed", "Delivered", "nothing", ""]) {
+			expect(await undo(id)).toMatchObject({
+				status: 409,
+				data: { orderId: id, message: expect.stringContaining("Reload") }
+			});
+		}
+		expect(await statuses()).toEqual([
+			["Placed", "Placed", null, 0],
 			["Delivered", "Delivered", null, 0]
 		]);
 	});

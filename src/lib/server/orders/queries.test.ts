@@ -261,14 +261,19 @@ describe("loadOrderList", () => {
 				carrierUpdatedAt: NOW
 			});
 			const [order] = (await loadOrderList(db, base)).orders;
-			expect(order).toMatchObject({ shown: status, canMarkArrived: true });
+			expect(order).toMatchObject({
+				shown: status,
+				canMarkArrived: true,
+				canUndoArrived: false
+			});
 
 			await db.update(table.orders).set({ status: "Delivered", arrivedBy: "Maya" });
 			const [arrived] = (await loadOrderList(db, base)).orders;
 			expect(arrived).toMatchObject({
 				group: "Delivered",
 				note: "Arrived, marked by Maya",
-				canMarkArrived: false
+				canMarkArrived: false,
+				canUndoArrived: true
 			});
 		}
 	);
