@@ -4,7 +4,13 @@
 	import { beforeNavigate } from "$app/navigation";
 	import type { SubmitFunction } from "@sveltejs/kit";
 	import { shortDate } from "$lib/orders/format";
-	import { blankDraft, draftTotal, EMAIL_BADGES, type Draft } from "$lib/orders/review";
+	import {
+		blankDraft,
+		draftTotal,
+		EMAIL_BADGES,
+		TYPE_LABELS,
+		type Draft
+	} from "$lib/orders/review";
 	import { listed, vendorKey } from "$lib/orders/text";
 	import type { Conflict, EmailView } from "$lib/server/orders/review";
 	import EmailSource from "./EmailSource.svelte";
@@ -29,6 +35,11 @@
 	let editing = $state(false);
 	let saving = $state(false);
 	let failure = $state("");
+	/** The type the app is reading this email as again. */
+	let rereading = $state("");
+	let reread = $state.raw({ ok: true, text: "" });
+	/** The form as reading again filled it. */
+	let filled = "";
 	/** What was typed when it was last saved. */
 	let sent = $state("");
 	let formBox = $state<HTMLElement>();
@@ -89,6 +100,38 @@
 				saved = result.type !== "failure";
 				await update({ reset: false });
 			}
+			saving = false;
+		};
+	};
+
+	// Only fills the form, so the page's own answer and data stay as they are.
+	const submitReread: SubmitFunction<{ drafts: Draft[]; note: string }, { message: string }> = ({
+		cancel,
+		formData
+	}) => {
+		const edited = typed !== start && typed !== filled;
+		if (saving || (edited && !confirm("Replace what you typed with a new reading?"))) {
+			return cancel();
+		}
+		saving = true;
+		rereading = String(formData.get("type"));
+		reread = { ok: true, text: "" };
+		return async ({ result }) => {
+			if (result.type === "success" && result.data) {
+				drafts = result.data.drafts;
+				filled = typed;
+				editing = true;
+				answer = null;
+				failure = "";
+				reread = {
+					ok: true,
+					text: `Nothing is saved yet. Check the new details, then save. ${result.data.note}`.trim()
+				};
+			} else {
+				const message = result.type === "failure" ? result.data?.message : "";
+				reread = { ok: false, text: message || "Couldn’t read this email again. Try again." };
+			}
+			rereading = "";
 			saving = false;
 		};
 	};
@@ -156,8 +199,42 @@
 	</div>
 
 	<div class="col-lg-7">
+		{#if isAdmin}
+			<form
+				method="POST"
+				action="?/reread"
+				class="d-flex flex-wrap align-items-center gap-2 mb-3"
+				use:enhance={submitReread}
+			>
+				<span>Wrong type? Read it again as</span>
+				{#each ["order", "shipping"] as const as type (type)}
+					<button
+						type="submit"
+						name="type"
+						value={type}
+						class="btn btn-outline-secondary btn-sm"
+						disabled={saving}
+					>
+						{#if rereading === type}
+							<span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
+						{/if}
+						{TYPE_LABELS[type]}
+					</button>
+				{/each}
+			</form>
+			<div role="status">
+				{#if rereading}
+					<div class="alert alert-info">Reading the email again. This can take a minute.</div>
+				{:else if reread.ok && reread.text}
+					<div class="alert alert-info">{reread.text}</div>
+				{/if}
+			</div>
+			{#if !reread.ok}
+				<div class="alert alert-warning" role="alert">{reread.text}</div>
+			{/if}
+		{/if}
 		{#if comparing}
-			<section class="card mb-4">
+			<section class="card mb-4" inert={!!rereading}>
 				<h3 class="card-header h6 mb-0 py-3">What would change</h3>
 				<div class="card-body">
 					{@render differences(compared)}
@@ -192,7 +269,7 @@
 				</div>
 			</section>
 		{:else if isAdmin}
-			<section class="card mb-4" bind:this={formBox}>
+			<section class="card mb-4" bind:this={formBox} inert={!!rereading}>
 				<h3 class="card-header h6 mb-0 py-3">What the app read</h3>
 				<form class="card-body" method="POST" action="?/save" use:enhance={submit}>
 					<input type="hidden" name="version" value={email.version} />

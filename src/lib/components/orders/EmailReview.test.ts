@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toDraft } from "$lib/orders/review";
 import type { Reading } from "$lib/orders/types";
@@ -146,7 +146,7 @@ describe("EmailReview", () => {
 		const { rerender } = render(EmailReview, props());
 		const number = screen.getByLabelText("Order number");
 		await fireEvent.input(number, { target: { value: "S-9" } });
-		(submits[0] as Submit)({ cancel: () => {} });
+		(submits[1] as Submit)({ cancel: () => {} });
 		await rerender(props({}, { form: { message: "x", conflicts: [conflict] } }));
 		expect(within(screen.getByRole("table")).getByText("Quantity of Belt")).toBeInTheDocument();
 		expect(number).toHaveValue("S-9");
@@ -183,10 +183,10 @@ describe("EmailReview", () => {
 		expect(leave()).toBe(false);
 		sure.mockReturnValue(false);
 
-		const refused = (submits[0] as Submit)({ cancel: () => {} }) as Finish;
+		const refused = (submits[1] as Submit)({ cancel: () => {} }) as Finish;
 		await refused({ result: { type: "failure" }, update: async () => {} });
 		expect(leave()).toBe(true);
-		const saved = (submits[0] as Submit)({ cancel: () => {} }) as Finish;
+		const saved = (submits[1] as Submit)({ cancel: () => {} }) as Finish;
 		let asked = true;
 		await saved({ result: { type: "redirect" }, update: async () => void (asked = leave()) });
 		expect(asked).toBe(false);
@@ -206,6 +206,64 @@ describe("EmailReview", () => {
 		await rerender(props({ version: 9 }));
 		expect(number()).toHaveValue("S-3");
 		expect(document.querySelector("input[name=version]")).toHaveValue("8");
+	});
+
+	describe("reading again as another type", () => {
+		const press = (type = "shipping") => {
+			const cancel = vi.fn();
+			const formData = new FormData();
+			formData.set("type", type);
+			// Its form comes first on the page.
+			const done = (submits[0] as (input: object) => unknown)({ cancel, formData });
+			return { cancel, finish: done as (input: object) => Promise<void> };
+		};
+		const drafts = [toDraft({ ...reading, type: "shipping", orderNumber: "S-7" })];
+		const success = { type: "success", data: { drafts, note: "Check the PDF." } };
+
+		it("fills the form for the admin to check and save", async () => {
+			render(EmailReview, props());
+			const again = button("A shipping update")!;
+			expect(again).toHaveAttribute("name", "type");
+			expect(again).toHaveValue("shipping");
+			const { finish } = press();
+			await waitFor(() =>
+				expect(button("Save anyway")!.closest("section")).toHaveProperty("inert", true)
+			);
+			await finish({ result: success });
+			expect(screen.getByLabelText("Order number")).toHaveValue("S-7");
+			expect(screen.getByLabelText("This email is")).toHaveValue("shipping");
+			expect(screen.getByText(/Nothing is saved yet.*Check the PDF\./)).toBeInTheDocument();
+			expect(button("Save")!.closest("section")).toHaveProperty("inert", false);
+		});
+
+		it("opens the form when the email was being compared", async () => {
+			render(EmailReview, props({ conflicts: [conflict] }));
+			await press().finish({ result: success });
+			expect(button("Keep order as it is")).toBeNull();
+			expect(screen.getByLabelText("Order number")).toHaveValue("S-7");
+		});
+
+		it("asks before replacing what was typed, but not what was read", async () => {
+			const sure = vi.fn(() => false);
+			vi.stubGlobal("confirm", sure);
+			render(EmailReview, props());
+			await press().finish({ result: success });
+			expect(sure).not.toHaveBeenCalled();
+			await press("order").finish({ result: success });
+			expect(sure).not.toHaveBeenCalled();
+			await fireEvent.input(screen.getByLabelText("Order number"), { target: { value: "S-9" } });
+			expect(press().cancel).toHaveBeenCalledOnce();
+			expect(screen.getByLabelText("Order number")).toHaveValue("S-9");
+			vi.unstubAllGlobals();
+		});
+
+		it("keeps the form when it fails", async () => {
+			render(EmailReview, props());
+			const failure = { type: "failure", status: 503, data: { message: "Try again later." } };
+			await press().finish({ result: failure });
+			expect(screen.getByRole("alert")).toHaveTextContent("Try again later.");
+			expect(screen.getByLabelText("Order number")).toHaveValue("S-1018");
+		});
 	});
 
 	it("shows why a save was refused", () => {

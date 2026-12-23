@@ -281,7 +281,14 @@ export const readEmail = async (
 			continue;
 		}
 		const parsed = answerSchema.safeParse(extractPayload(reply));
-		if (parsed.success) return { ok: true, readings: toReadings(parsed.data) };
+		if (parsed.success) {
+			const { type } = input;
+			const readings = toReadings(parsed.data);
+			return {
+				ok: true,
+				readings: type ? readings.map((r) => (r.type === "none" ? r : { ...r, type })) : readings
+			};
+		}
 	}
 	// A thrown quota, network or timeout error is worth another try on a later sync.
 	// It is the AI's limit, not this email, only when no model got as far as answering.

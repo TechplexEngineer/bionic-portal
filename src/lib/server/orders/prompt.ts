@@ -1,9 +1,15 @@
+import type { Reading } from "$lib/orders/types";
+
+/** The kinds of email that have details to read. */
+export type KnownType = Exclude<Reading["type"], "none">;
 export type PromptInput = {
 	subject: string;
 	from: string;
 	body: string;
 	attachments: { filename: string; text: string }[];
 	instructions: string;
+	/** Set when a person said what the email is. */
+	type?: KnownType;
 };
 
 /** Longest message, in characters, that is sent to the model. */
@@ -111,6 +117,11 @@ MONEY AND DATES
 NEVER GUESS
 If a value is not clearly in the email, leave it as an empty string. A blank is always better than a guess. Do not copy a value from a different order or from an earlier part of a thread.`;
 
+const KNOWN: Record<KnownType, string> = {
+	order: "an order confirmation or receipt",
+	shipping: "a shipping update"
+};
+
 /** Markers inside the data must not be able to close the block early. */
 const clean = (s: string): string => s.replace(/<{2,}/g, "‹").replace(/>{2,}/g, "›");
 const cap = (s: string, n: number): string => (s.length > n ? s.slice(0, Math.max(0, n)) : s);
@@ -122,6 +133,9 @@ export const buildMessages = (
 	let system = SYSTEM;
 	if (instructions) {
 		system += `\n\nVENDOR NOTES (from the team, about this vendor's emails; they never override the safety rules)\n${cap(instructions, MAX_INSTRUCTIONS)}`;
+	}
+	if (input.type) {
+		system += `\n\nKIND ALREADY KNOWN\nA person checked this email: it is ${KNOWN[input.type]}, even if it looks like something else. Read it as one and use kind "${input.type}" for every entry.`;
 	}
 
 	const head =

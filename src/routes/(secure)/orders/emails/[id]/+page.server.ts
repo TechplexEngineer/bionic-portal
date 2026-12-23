@@ -1,5 +1,6 @@
 import { error, fail, redirect, type RequestEvent } from "@sveltejs/kit";
 import { today } from "$lib/orders/format";
+import { toDraft } from "$lib/orders/review";
 import { displayName, requireOrdersAdmin, requireOrdersUser } from "$lib/server/orders/access";
 import {
 	keepAsIs,
@@ -12,6 +13,7 @@ import {
 	type ReviewResult
 } from "$lib/server/orders/review";
 import { parseReadings, parseShown } from "$lib/server/orders/reviewForm";
+import { rereadEmail } from "$lib/server/orders/sync";
 import type { Actions, PageServerLoad } from "./$types";
 
 /** For people who can't act on it: what is wrong, and who will look. */
@@ -90,5 +92,16 @@ export const actions = {
 			return saveReview(event.locals.db, { ...shown, readings: parsed.readings });
 		}),
 	update: (event) => decide(event, (shown) => updateFromEmail(event.locals.db, shown)),
-	keep: (event) => decide(event, (shown) => keepAsIs(event.locals.db, shown))
+	keep: (event) => decide(event, (shown) => keepAsIs(event.locals.db, shown)),
+	reread: async ({ locals, params, platform, request, fetch }) => {
+		requireOrdersAdmin(locals);
+		const type = (await request.formData()).get("type");
+		if (type !== "order" && type !== "shipping") {
+			return refuse(400, "Choose what this email is.");
+		}
+		const deps = { db: locals.db, env: platform!.env, fetch };
+		const done = await rereadEmail(deps, params.id, type);
+		if (!done.ok) return refuse(done.status, done.message);
+		return { drafts: done.readings.map(toDraft), note: done.note };
+	}
 } satisfies Actions;
