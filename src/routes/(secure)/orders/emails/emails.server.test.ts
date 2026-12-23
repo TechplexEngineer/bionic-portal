@@ -98,7 +98,8 @@ describe("access", () => {
 	const writes: [string, (e: never) => unknown][] = [
 		["save", (e) => actions.save(e)],
 		["update", (e) => actions.update(e)],
-		["keep", (e) => actions.keep(e)]
+		["keep", (e) => actions.keep(e)],
+		["reread", (e) => actions.reread(e)]
 	];
 	it.each([...reads, ...writes])("refuses parents and signed-out visitors: %s", async (_, call) => {
 		const run = async (role: string | null) => call(event(role, { attachmentId: "pdf" }));
@@ -208,6 +209,36 @@ describe("one email", () => {
 		expect(JSON.stringify(log.mock.calls)).not.toContain("S-1");
 		log.mockRestore();
 		expect(await email()).toMatchObject({ status: "Needs review", version: 1, claimedAt: null });
+	});
+});
+
+describe("reading again as another type", () => {
+	const reread = (body: Record<string, string>, orders?: object[]) => {
+		const given = event("admin", { body }) as { platform: { env: object } };
+		const run = async () => ({ response: { orders } });
+		if (orders) Object.assign(given.platform.env, { AI: { run, toMarkdown: vi.fn() } });
+		return actions.reread(given as never);
+	};
+
+	it("gives the form new details and leaves the email alone", async () => {
+		await db.delete(table.orderEmailAttachments);
+		const before = await email();
+		const found = { kind: "order", vendor: "AndyMark", order_number: "S-7" };
+		expect(await reread({ type: "shipping" }, [found])).toMatchObject({
+			drafts: [{ type: "shipping", vendor: "AndyMark", orderNumber: "S-7" }],
+			note: ""
+		});
+		expect(await email()).toEqual(before);
+	});
+
+	it("refuses an unknown type, and says when the AI is not set up", async () => {
+		for (const type of ["none", "x", ""]) {
+			expect(await reread({ type }, [])).toMatchObject({ status: 400 });
+		}
+		expect(await reread({ type: "order" })).toMatchObject({
+			status: 503,
+			data: { message: "The AI that reads emails isn’t set up." }
+		});
 	});
 });
 

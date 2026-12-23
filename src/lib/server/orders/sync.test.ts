@@ -5,7 +5,7 @@ import * as table from "$lib/server/db/schema";
 import { applyReadings } from "./apply";
 import { saveConnection } from "./gmail";
 import { loadEmail, saveReview } from "./review";
-import { lastChecked, processEmail, syncOrders, type SyncDeps } from "./sync";
+import { lastChecked, processEmail, rereadEmail, syncOrders, type SyncDeps } from "./sync";
 import { createTestDb } from "./testDb";
 
 // The real thing, wrapped so one test can stand in for an order that changes mid-write.
@@ -847,5 +847,90 @@ describe("processEmail", () => {
 		});
 		await processEmail(deps, id);
 		expect(await sources()).toContainEqual(["AndyMark", "andymark.com"]);
+	});
+});
+
+describe("rereadEmail", () => {
+	const shipped = { items: [], total: "", parcels: [{ carrier: "UPS", tracking_number: "1Z9" }] };
+
+	it("reads as the chosen type and stores nothing", async () => {
+		await addVendor("REV Robotics", "revrobotics.com", "Kits count as one.");
+		const { id } = await addEmail();
+		await processEmail(deps, id);
+		const before = [await reload(id), await orders()];
+		asks = [];
+		// The model sticks to its first idea; the admin's choice wins.
+		reply = () => [answer("S-1", { vendor: "", ...shipped })];
+
+		expect(await rereadEmail(deps, id, "shipping")).toMatchObject({
+			ok: true,
+			readings: [
+				{
+					type: "shipping",
+					vendor: "REV Robotics",
+					orderNumber: "S-1",
+					parcels: [{ trackingNumber: "1Z9" }]
+				}
+			],
+			note: ""
+		});
+		expect(asks).toHaveLength(1);
+		expect(asks[0].system).toContain('use kind "shipping" for every entry');
+		expect(asks[0].system).toContain("Kits count as one.");
+		expect([await reload(id), await orders()]).toEqual(before);
+	});
+
+	it("lets a save undo what the wrong reading did", async () => {
+		const { id } = await addEmail();
+		// The web reference taken for the order number of a shipping update.
+		reply = () => [answer("W-9", { kind: "shipping", ...shipped })];
+		await processEmail(deps, id);
+		expect(await orders()).toMatchObject([{ orderNumber: "W-9" }]);
+		reply = () => [answer("S-1")];
+		const again = await rereadEmail(deps, id, "order");
+		if (!again.ok) throw new Error(again.message);
+		const { version } = await reload(id);
+		const request = { emailId: id, version, admin: "Ada", readings: again.readings };
+		expect(await saveReview(db, request)).toMatchObject({ ok: true, status: "Corrected" });
+		expect(await orders()).toMatchObject([{ orderNumber: "S-1", totalCents: 2000 }]);
+	});
+
+	it("says when a file was left out", async () => {
+		const { id } = await addEmail();
+		await addPdf(id, false);
+		expect(await rereadEmail(deps, id, "order")).toMatchObject({
+			ok: true,
+			note: expect.stringContaining("The attached PDF couldn’t be read")
+		});
+	});
+
+	it("says why it can't, without changing the email", async () => {
+		const { id } = await addEmail();
+		const before = await reload(id);
+		const read = () => rereadEmail(deps, id, "order");
+		reply = () => [];
+		expect(await read()).toMatchObject({
+			ok: false,
+			status: 422,
+			message: "The app found no order details in this email. Enter them by hand."
+		});
+		reply = () => null;
+		expect(await read()).toMatchObject({ ok: false, status: 422 });
+		reply = () => {
+			throw new Error("3036: daily allocation used");
+		};
+		expect(await read()).toMatchObject({
+			ok: false,
+			status: 503,
+			message: "The AI has reached its usage limit. Try again later."
+		});
+		reply = () => {
+			throw new Error("network");
+		};
+		expect(await read()).toMatchObject({ ok: false, status: 503 });
+		expect(await rereadEmail(deps, "no", "order")).toMatchObject({ ok: false, status: 404 });
+		deps.env.AI = undefined;
+		expect(await read()).toMatchObject({ ok: false, status: 503 });
+		expect(await reload(id)).toEqual(before);
 	});
 });

@@ -23,6 +23,7 @@ import {
 	type ParsedMessage
 } from "./gmailMessage";
 import { isQuotaError, pdfToText, readEmail, type ReaderAi } from "./reader";
+import type { KnownType } from "./prompt";
 import { bareAddress } from "./vendorMatch";
 import {
 	BODY_ONLY,
@@ -444,16 +445,11 @@ class QuotaError extends Error {
 	}
 }
 
-/** Reads a claimed email and applies it. Throws for a temporary failure; null when the claim was lost. */
-async function readClaimed(
-	deps: SyncDeps,
-	ai: Ai,
-	email: Email,
-	renewClaim: () => Promise<boolean>
-): Promise<Outcome | null> {
+/** What the AI makes of an email, under its vendor's name; `type` is what a person said it is. */
+async function askAi(deps: SyncDeps, ai: Ai, email: Email, type?: KnownType) {
 	const { db, env } = deps;
 	const { texts, problem } = await readPdfs(deps, ai, email);
-	if (!email.bodyText.trim() && !texts.length) return problem ?? NO_TEXT;
+	if (!email.bodyText.trim() && !texts.length) return { failed: problem ?? NO_TEXT };
 
 	const vendors = await db.select().from(orderVendors);
 	const sender = senderVendor(email, vendors);
@@ -467,7 +463,8 @@ async function readClaimed(
 				from: email.fromAddress,
 				body: email.bodyText,
 				attachments: texts,
-				instructions
+				instructions,
+				type
 			},
 			{ model: env.ORDERS_AI_MODEL }
 		);
@@ -483,23 +480,40 @@ async function readClaimed(
 		vendor = namedVendor(readings, vendors);
 		if (vendor?.instructions.trim()) readings = (await read(vendor.instructions)) ?? readings;
 	}
-	if (!readings) return { ...NO_SENSE, vendorId: vendor?.id };
+	if (!readings) return { failed: { ...NO_SENSE, vendorId: vendor?.id } };
 	if (problem && readings.every((r) => r.type === "none")) {
-		return { ...problem, vendorId: vendor?.id };
+		return { failed: { ...problem, vendorId: vendor?.id } };
 	}
 
-	const settled = settleVendor(readings, sender, vendors);
-	readings = settled.readings;
-
 	const lost = problem && problem !== SCAN ? problem : null;
-	const note = lost === TOO_LARGE ? WITHOUT_FILE : BODY_ONLY;
+	return {
+		...settleVendor(readings, sender, vendors),
+		vendor,
+		/** Set when a file couldn't be used, with the `note` that says so. */
+		lost,
+		note: !lost ? "" : lost === TOO_LARGE ? WITHOUT_FILE : BODY_ONLY
+	};
+}
+
+/** Reads a claimed email and applies it. Throws for a temporary failure; null when the claim was lost. */
+async function readClaimed(
+	deps: SyncDeps,
+	ai: Ai,
+	email: Email,
+	renewClaim: () => Promise<boolean>
+): Promise<Outcome | null> {
+	const { db } = deps;
+	const answer = await askAi(deps, ai, email);
+	if (answer.failed) return answer.failed;
+	const { readings, vendor, lost, note } = answer;
+
 	const held = (doubt: Doubt): Outcome => ({
 		...doubt,
 		reason: lost ? `${doubt.reason} ${note}` : doubt.reason,
 		readings,
 		vendorId: vendor?.id
 	});
-	const doubt = settled.doubt ?? (await findDoubt(db, readings));
+	const doubt = answer.doubt ?? (await findDoubt(db, readings));
 	if (doubt) return held(doubt);
 	if (lost) {
 		return {
@@ -601,6 +615,45 @@ async function claimAndRead(deps: SyncDeps, emailId: string): Promise<Processed>
 			.where(heldSince(emailId, claimedAt))
 			.returning({ id: orderEmails.id });
 		return { status: released.length ? "New" : null, quota };
+	}
+}
+
+export type Reread =
+	{ ok: true; readings: Reading[]; note: string } | { ok: false; status: number; message: string };
+
+/**
+ * Reads an email again as the type an admin chose. Stores nothing: the admin checks the readings and
+ * saves them like typed ones, which also corrects what the first reading did to orders.
+ */
+export async function rereadEmail(
+	deps: SyncDeps,
+	emailId: string,
+	type: KnownType
+): Promise<Reread> {
+	const refuse = (status: number, message: string): Reread => ({ ok: false, status, message });
+	const { db, env } = deps;
+	const [email] = await db.select().from(orderEmails).where(eq(orderEmails.id, emailId)).limit(1);
+	if (!email) return refuse(404, "This email no longer exists.");
+	if (!env.AI) return refuse(503, "The AI that reads emails isn’t set up.");
+	try {
+		// As on the last try, so a PDF that can't be converted leaves the email's own text.
+		const lastTry = { ...email, attempts: MAX_TRIES };
+		const answer = await askAi(deps, withAiTimeout(env.AI), lastTry, type);
+		if (answer.failed) return refuse(422, answer.failed.reason);
+		const { readings, doubt, note } = answer;
+		if (readings.every((r) => r.type === "none")) {
+			const what = type === "order" ? "order" : "shipping";
+			return refuse(422, `The app found no ${what} details in this email. Enter them by hand.`);
+		}
+		return { ok: true, readings, note: [doubt?.reason, note].filter(Boolean).join(" ") };
+	} catch (e) {
+		logFailure("An order email could not be read again.", e);
+		return refuse(
+			503,
+			e instanceof QuotaError
+				? "The AI has reached its usage limit. Try again later."
+				: "The AI couldn’t read this email right now. Try again in a minute."
+		);
 	}
 }
 
