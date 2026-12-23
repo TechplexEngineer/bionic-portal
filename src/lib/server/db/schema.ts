@@ -729,3 +729,76 @@ export const partRequests = sqliteTable("part_requests", {
 	confirmedLine: text("confirmed_line"),
 	rejectedLines: text("rejected_lines", { mode: "json" }).$type<string[]>().notNull().default([])
 });
+
+// ----------------------------------------------------------------------------
+// Inventory. Ordered parts are worked out from the orders; an item is stored once a person adds,
+// counts, edits or merges it.
+// ----------------------------------------------------------------------------
+export const inventoryItems = sqliteTable("inventory_items", {
+	id: text("id")
+		.primaryKey()
+		.$defaultFn(() => crypto.randomUUID()),
+	name: text("name").notNull(),
+	partNumber: text("part_number").notNull().default(""),
+	location: text("location").notNull().default(""),
+	notes: text("notes").notNull().default(""),
+	/** Has stock that no order explains. */
+	byHand: integer("by_hand", { mode: "boolean" }).notNull().default(false),
+	/** On hand = baseQty + what was received by now - baseReceived. */
+	baseQty: integer("base_qty").notNull().default(0),
+	baseDay: text("base_day"), // YYYY-MM-DD; orders from long before it add nothing
+	baseReceived: integer("base_received").notNull().default(0),
+	countedAt: integer("counted_at", { mode: "timestamp_ms" }),
+	countedBy: text("counted_by"),
+	removedAt: integer("removed_at", { mode: "timestamp_ms" }),
+	version: integer("version").notNull().default(0),
+	createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull()
+});
+
+/** Which item a vendor's part belongs to. Order lines come and go, so it names the part instead. */
+export const inventoryParts = sqliteTable(
+	"inventory_parts",
+	{
+		vendorId: text("vendor_id")
+			.notNull()
+			.references(() => orderVendors.id, { onDelete: "cascade" }),
+		partKey: text("part_key").notNull(), // `itemKey` of the order line
+		itemId: text("item_id")
+			.notNull()
+			.references(() => inventoryItems.id, { onDelete: "cascade" }),
+		name: text("name").notNull(),
+		sku: text("sku").notNull().default("")
+	},
+	(table) => [
+		primaryKey({ columns: [table.vendorId, table.partKey] }),
+		index("inventory_parts_item_id_idx").on(table.itemId)
+	]
+);
+
+export const inventoryLog = sqliteTable(
+	"inventory_log",
+	{
+		id: text("id")
+			.primaryKey()
+			.$defaultFn(() => crypto.randomUUID()),
+		itemId: text("item_id")
+			.notNull()
+			.references(() => inventoryItems.id, { onDelete: "cascade" }),
+		did: text("did").notNull(),
+		note: text("note").notNull().default(""),
+		by: text("by").notNull(),
+		createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull()
+	},
+	(table) => [index("inventory_log_item_id_idx").on(table.itemId)]
+);
+
+/** The yearly counts; the one without `finishedAt` is going on now. */
+export const inventoryCounts = sqliteTable("inventory_counts", {
+	id: text("id")
+		.primaryKey()
+		.$defaultFn(() => crypto.randomUUID()),
+	startedAt: integer("started_at", { mode: "timestamp_ms" }).notNull(),
+	startedBy: text("started_by").notNull(),
+	finishedAt: integer("finished_at", { mode: "timestamp_ms" }),
+	finishedBy: text("finished_by")
+});

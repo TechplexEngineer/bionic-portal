@@ -1,6 +1,6 @@
 import { error } from "@sveltejs/kit";
 import { eq } from "drizzle-orm";
-import { canSeeOrders } from "$lib/orders/access";
+import { canManageItems, canSeeOrders } from "$lib/orders/access";
 import type { DbInstance } from "$lib/server/db";
 import { mentorProfiles, students } from "$lib/server/db/schema";
 
@@ -16,6 +16,12 @@ export function requireOrdersUser(locals: Pick<App.Locals, "user">): OrdersUser 
 export function requireOrdersAdmin(locals: Pick<App.Locals, "user">): OrdersUser {
 	const user = requireOrdersUser(locals);
 	if (user.role !== "admin") error(403, "Only admins can do that.");
+	return user;
+}
+
+export function requireItemsManager(locals: Pick<App.Locals, "user">): OrdersUser {
+	const user = requireOrdersUser(locals);
+	if (!canManageItems(user)) error(403, "Only mentors and admins can do that.");
 	return user;
 }
 

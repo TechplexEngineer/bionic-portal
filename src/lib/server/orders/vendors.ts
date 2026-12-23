@@ -1,11 +1,17 @@
-import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
 import { checkTotal } from "$lib/orders/totals";
 import { compareReading, type OrderSnapshot } from "$lib/orders/compare";
 import { formatCents, localDate, shortDate } from "$lib/orders/format";
 import { compactKey, listed, orderKey } from "$lib/orders/text";
 import type { Reading } from "$lib/orders/types";
 import type { DbInstance } from "$lib/server/db";
-import { orderEmailAttachments, orderEmails, orders, orderVendors } from "$lib/server/db/schema";
+import {
+	inventoryParts,
+	orderEmailAttachments,
+	orderEmails,
+	orders,
+	orderVendors
+} from "$lib/server/db/schema";
 import { inChunks, runBatch } from "./batch";
 import { readEmail, type ReaderAi } from "./reader";
 import { vendorNameKey } from "./store";
@@ -199,6 +205,7 @@ export type RemoveResult =
 /**
  * Removes a vendor added by mistake. One with orders is merged into `into`: its orders, emails and
  * senders move there, and stored readings take that name so later emails still find the orders.
+ * Its inventory parts move too, except one that `into` already has: that vendor's item wins.
  */
 export async function removeVendor(
 	db: DbInstance,
@@ -252,6 +259,10 @@ export async function removeVendor(
 		...new Set([...parseSources(into.emailSources), ...parseSources(vendor.emailSources)])
 	].join(", ");
 
+	const taken = db
+		.select({ key: inventoryParts.partKey })
+		.from(inventoryParts)
+		.where(eq(inventoryParts.vendorId, into.id));
 	await runBatch(db, [
 		...moved.map((o) =>
 			db
@@ -271,6 +282,12 @@ export async function removeVendor(
 			.update(orderVendors)
 			.set({ emailSources, changedBy: input.by, changedAt: now })
 			.where(eq(orderVendors.id, into.id)),
+		db
+			.update(inventoryParts)
+			.set({ vendorId: into.id })
+			.where(
+				and(eq(inventoryParts.vendorId, vendor.id), notInArray(inventoryParts.partKey, taken))
+			),
 		drop
 	]);
 	return { ok: true, name: vendor.name, moved: moved.length, into: into.name };

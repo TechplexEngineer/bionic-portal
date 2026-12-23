@@ -10,6 +10,7 @@
 
 	const TABS = [
 		["Orders", "/orders"],
+		["Items", "/orders/items"],
 		["Requests", "/orders/requests"],
 		["Emails", "/orders/emails"],
 		["Vendors", "/orders/vendors"]
@@ -49,7 +50,7 @@
 				<div class="d-flex flex-wrap align-items-center column-gap-4 row-gap-2">
 					<img src="/team-4909-white.svg" alt="4909 Billerica Bionics" width="143" height="72" />
 					<h1 class="brand-type h2 mb-0">Bionics orders</h1>
-					<nav class="d-flex gap-3" aria-label="Orders">
+					<nav class="d-flex flex-wrap column-gap-3" aria-label="Orders">
 						{#each TABS as [label, href] (href)}
 							<a
 								class={[
