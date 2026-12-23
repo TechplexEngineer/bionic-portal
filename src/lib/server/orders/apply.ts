@@ -20,7 +20,7 @@ import { trackedSince } from "./orderDay";
 import {
 	guard,
 	nextVersion,
-	otherEmails,
+	emailsOf,
 	parcelKeys,
 	planLeave,
 	planMove,
@@ -237,7 +237,7 @@ async function resolveTarget(ctx: Context, { reading, orderId, fromId }: Plan): 
 	else if (
 		other ||
 		// Other emails say the order is right as it is, so only this email leaves it.
-		((newVendor || newNumber) && (await otherEmails(db, order.id, ctx.email.id)).applied > 0)
+		((newVendor || newNumber) && (await emailsOf(db, order.id, ctx.email.id)).applied > 0)
 	) {
 		from = applied(order.id) ? order : from;
 		order = other;
@@ -379,7 +379,7 @@ async function writeOrder(ctx: Context, plan: Plan): Promise<Written> {
 			started.some((r) => r[field] === order[field])
 	);
 	if (order && cleared.length) {
-		const others = (await otherEmails(db, order.id, email.id)).readings.flatMap((r) =>
+		const others = (await emailsOf(db, order.id, email.id)).readings.flatMap((r) =>
 			readingsAbout(order, r)
 		);
 		for (const [field] of cleared) {

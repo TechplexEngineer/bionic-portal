@@ -40,7 +40,8 @@ const orders = FIXTURE_ORDERS.map((o, n): OrderView => {
 		emails: [{ id: `e-${o.id}`, day: o.date!, subject: `Mail ${o.id}`, did: "Created the order" }],
 		receipt: null,
 		correctEmailId: null,
-		canMarkArrived: false
+		canMarkArrived: false,
+		canUndoArrived: false
 	};
 });
 const show = (over: object = {}, form: object | null = null) =>
@@ -184,6 +185,20 @@ describe("orders page", () => {
 		await vi.waitFor(() => expect(document.activeElement?.tagName).toBe("BUTTON"));
 		expect(document.activeElement).toHaveTextContent(focused);
 		expect(screen.getByRole("status")).toHaveTextContent("DigiKey order marked as arrived.");
+	});
+
+	it("says so when an arrival was undone", async () => {
+		const { container } = show({
+			orders: orders.map((o) => (o.id === "o7" ? { ...o, canUndoArrived: true } : o)),
+			open: "o7"
+		});
+		await (sent.submit!() as Finish)({ result: { type: "success" }, update: async () => {} });
+		await vi.waitFor(() =>
+			expect(screen.getByRole("status")).toHaveTextContent(
+				/^.+ order is no longer marked as arrived\.$/
+			)
+		);
+		expect(container.querySelector("#order-o7 button")).toHaveFocus();
 	});
 
 	it("shows a failed arrival on its order", () => {

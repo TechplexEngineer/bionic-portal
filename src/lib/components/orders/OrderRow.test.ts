@@ -35,7 +35,8 @@ const order: OrderView = {
 	],
 	receipt: { emailId: "e7", attachmentId: "a1" },
 	correctEmailId: "e7",
-	canMarkArrived: false
+	canMarkArrived: false,
+	canUndoArrived: false
 };
 const show = (over: object = {}, orderOver: Partial<OrderView> = {}) => {
 	const ontoggle = vi.fn();
@@ -97,9 +98,10 @@ describe("OrderRow", () => {
 	});
 
 	it("hides them from everyone else", () => {
-		show({ isAdmin: false }, { canMarkArrived: true });
+		show({ isAdmin: false }, { canMarkArrived: true, canUndoArrived: true });
 		expect(screen.queryByText("Correct this order")).toBeNull();
 		expect(screen.queryByText("Mark as arrived")).toBeNull();
+		expect(screen.queryByText("Undo arrival")).toBeNull();
 	});
 
 	it("tells the page once it is marked as arrived, after the list changed", async () => {
@@ -110,7 +112,19 @@ describe("OrderRow", () => {
 		await finish({ result: { type: "failure" }, update });
 		expect(onarrived).not.toHaveBeenCalled();
 		await finish({ result: { type: "success" }, update });
-		expect(onarrived).toHaveBeenCalledOnce();
+		expect(onarrived).toHaveBeenCalledExactlyOnceWith(true);
+	});
+
+	it("lets an admin undo an arrival, and tells the page", async () => {
+		const onarrived = vi.fn();
+		show({ onarrived }, { shown: "Delivered", canUndoArrived: true });
+		expect(screen.queryByRole("button", { name: "Mark as arrived" })).toBeNull();
+		expect(screen.getByRole("button", { name: "Undo arrival" }).closest("form")).toHaveAttribute(
+			"action",
+			"/orders?/undoArrived"
+		);
+		await (sent.submit!() as Finish)({ result: { type: "success" }, update: async () => {} });
+		expect(onarrived).toHaveBeenCalledExactlyOnceWith(false);
 	});
 
 	it("shows why marking it failed", () => {

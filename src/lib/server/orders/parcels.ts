@@ -10,7 +10,7 @@ import {
 } from "$lib/server/db/schema";
 import { combineReadings, MONEY_FIELDS } from "$lib/orders/compare";
 import { compactKey } from "$lib/orders/text";
-import type { Reading } from "$lib/orders/types";
+import type { OrderStatus, Reading } from "$lib/orders/types";
 import { inChunks } from "./batch";
 import { filledItems, insertItems, itemRows, itemsUnder, sameItems } from "./items";
 import type { OrderWithParts } from "./store";
@@ -23,10 +23,10 @@ export const parcelKeys = (reading: Reading) =>
 	reading.parcels.map((p) => compactKey(p.trackingNumber)).filter(Boolean);
 
 /**
- * Other emails on this order, and the tracking numbers they brought. `readings` has one list for
+ * The emails on this order, and the tracking numbers they brought. `readings` has one list for
  * each applied email, the most trusted first: what a person decided last, then the latest email.
  */
-export async function otherEmails(db: DbInstance, orderId: string, emailId: string) {
+export async function emailsOf(db: DbInstance, orderId: string, exceptEmailId?: string) {
 	const rows = await db
 		.select({
 			emailId: orderEmailLinks.emailId,
@@ -39,7 +39,12 @@ export async function otherEmails(db: DbInstance, orderId: string, emailId: stri
 		})
 		.from(orderEmailLinks)
 		.innerJoin(orderEmails, eq(orderEmailLinks.emailId, orderEmails.id))
-		.where(and(eq(orderEmailLinks.orderId, orderId), ne(orderEmailLinks.emailId, emailId)));
+		.where(
+			and(
+				eq(orderEmailLinks.orderId, orderId),
+				exceptEmailId ? ne(orderEmailLinks.emailId, exceptEmailId) : undefined
+			)
+		);
 	// When a person chose to use the email for this order; 0 when none did or they kept the order.
 	const decided = (r: (typeof rows)[number]) =>
 		["Corrected", "Reviewed"].includes(r.status) && !wasKept(r.did)
@@ -134,6 +139,15 @@ export const readingsAbout = (order: OrderWithParts, readings: Reading[]): Readi
 	return about.length ? about : readings;
 };
 
+/** The status an order has by its parcels, or by its emails when it has none. */
+export const statusFrom = (parcels: { status: string }[], readings: Reading[]): OrderStatus => {
+	if (parcels.length) {
+		return parcels.every((p) => p.status === "delivered") ? "Delivered" : "Shipped";
+	}
+	if (readings.some((r) => r.delivered)) return "Delivered";
+	return readings.some((r) => r.type === "shipping") ? "Shipped" : "Placed";
+};
+
 /**
  * What an order can still claim once an email left it, going by the emails that remain. The one
  * case where a status may go down; an arrival marked by a person stays.
@@ -151,11 +165,7 @@ function rebuild(
 	const changes: OrderChanges = {};
 	const statements: Statement[] = [];
 
-	let status = "Placed";
-	if (parcels.length) {
-		status = parcels.every((p) => p.status === "delivered") ? "Delivered" : "Shipped";
-	} else if (readings.some((r) => r.delivered)) status = "Delivered";
-	else if (readings.some((r) => r.type === "shipping")) status = "Shipped";
+	const status = statusFrom(parcels, readings);
 	if (!order.arrivedBy && status !== order.status) changes.status = status;
 
 	const receipts = about.flatMap((email) => {
@@ -196,7 +206,7 @@ export async function planLeave(
 	stored: Reading[]
 ): Promise<Statement[]> {
 	const mine = new Set(stored.flatMap(parcelKeys));
-	const others = await otherEmails(db, order.id, emailId);
+	const others = await emailsOf(db, order.id, emailId);
 	const leaving = soleParcels(order, mine, others);
 	const kept = order.parcels.filter((p) => !leaving.includes(p));
 	const left = rebuild(db, order, kept, others.readings, stored);
@@ -233,7 +243,7 @@ export async function planMove(
 	statements: Statement[];
 }> {
 	const { emailId, from, orderId, current, named, mine, stored } = input;
-	const others = await otherEmails(db, from.id, emailId);
+	const others = await emailsOf(db, from.id, emailId);
 	const emptied = others.applied === 0;
 	const leaving = emptied ? from.parcels : soleParcels(from, mine, others);
 	// A corrected tracking number takes the place of the one this email brought earlier.
@@ -284,7 +294,7 @@ export async function staleParcels(
 	before: Set<string>,
 	stillNamed: Set<string>
 ): Promise<{ stale: Parcel[]; statements: Statement[] }> {
-	const others = await otherEmails(db, order.id, emailId);
+	const others = await emailsOf(db, order.id, emailId);
 	const stale = soleParcels(order, before, others).filter((p) => !stillNamed.has(p.trackingKey));
 	return { stale, statements: deleteParcels(db, stale) };
 }

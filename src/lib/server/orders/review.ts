@@ -28,7 +28,7 @@ import {
 } from "./apply";
 import { inChunks } from "./batch";
 import { needsOrder, settleVendor } from "./doubts";
-import { otherEmails } from "./parcels";
+import { emailsOf } from "./parcels";
 import { findOrder, loadOrder, vendorOf, type OrderWithParts } from "./store";
 import {
 	BODY_ONLY,
@@ -183,7 +183,7 @@ async function findTargets(
 	// Correcting the number renames the email's order, unless other emails hold on to it.
 	for (const reading of newNumbers) {
 		const order = needsOrder(reading) ? null : closest(reading, () => true);
-		if (order && !(await otherEmails(db, order.id, emailId)).applied) {
+		if (order && !(await emailsOf(db, order.id, emailId)).applied) {
 			targets.set(order.id, { order, reading, parts: [reading] });
 		}
 	}
