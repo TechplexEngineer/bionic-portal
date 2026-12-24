@@ -54,7 +54,9 @@ describe("admin email-only accounts", () => {
 		await expect(editActions.edit(input)).resolves.toEqual({ success: true });
 		expect(set).toHaveBeenCalledWith({
 			username: "updated@example.com",
-			role: "parent"
+			role: "parent",
+			// Leaving the mentor role gives up email access, even if they register as a mentor again.
+			canEmailParents: false
 		});
 		expect(where).toHaveBeenCalledOnce();
 	});

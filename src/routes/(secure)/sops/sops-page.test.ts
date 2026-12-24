@@ -121,7 +121,7 @@ describe("SOP page", () => {
 			"utf8"
 		);
 
-		expect(adminLayout).toContain('import { adminNavPages } from "$lib/adminNavigation"');
+		expect(adminLayout).toContain('import { adminNavPagesFor } from "$lib/adminNavigation"');
 		expect(pageMarkup).toContain('import DashHeader from "$lib/components/DashHeader.svelte"');
 		expect(pageMarkup).toContain('import { adminNavPages } from "$lib/adminNavigation"');
 		expect(pageMarkup).toMatch(

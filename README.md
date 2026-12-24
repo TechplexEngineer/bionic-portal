@@ -57,3 +57,13 @@ or bypassing email verification. Existing accounts retain their roles; newly
 verified addresses receive the `user` role. Existing `magic_codes` storage holds
 only token hashes, so no database migration is needed. Previously issued numeric
 codes are no longer accepted.
+
+## Email to parents
+
+Admins, and mentors an admin has allowed on the Users page, can email parents from
+**Admin > Communication**. It uses the same `BREVO_API_KEY` as sign-in email and sends as
+`Team 4909 Bionics <blake@team4909.org>`, which must also be an approved sender in Brevo.
+
+Each person gets their own copy with an invisible image at `/o/<token>.gif`; loading it records an
+open. Opens are estimates: some mail apps block images and others load them early. "Sent" means Brevo
+accepted the message, so an address that bounces shows as not opened.

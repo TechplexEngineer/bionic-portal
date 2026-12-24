@@ -21,7 +21,9 @@ export const user = sqliteTable("user", {
 	username: text("username").notNull().unique(),
 	passwordHash: text("password_hash").notNull(),
 	role: text("role").notNull().default("user"),
-	mentorApproved: integer("mentor_approved", { mode: "boolean" }).notNull().default(true)
+	mentorApproved: integer("mentor_approved", { mode: "boolean" }).notNull().default(true),
+	// Only used for mentors; admins can always email parents.
+	canEmailParents: integer("can_email_parents", { mode: "boolean" }).notNull().default(false)
 });
 export type User = typeof user.$inferSelect;
 
@@ -804,3 +806,42 @@ export const inventoryCounts = sqliteTable("inventory_counts", {
 	finishedAt: integer("finished_at", { mode: "timestamp_ms" }),
 	finishedBy: text("finished_by")
 });
+
+// ----------------------------------------------------------------------------
+// Emails to parents
+// ----------------------------------------------------------------------------
+export const emailMessages = sqliteTable("email_messages", {
+	id: text("id").primaryKey(),
+	subject: text("subject").notNull(),
+	bodyHtml: text("body_html").notNull(), // cleaned, without the tracking pixel
+	fromEmail: text("from_email").notNull(),
+	sentByUserId: text("sent_by_user_id").references(() => user.id, { onDelete: "set null" }),
+	sentByEmail: text("sent_by_email").notNull(), // kept when the user is deleted
+	status: text("status", { enum: ["pending", "sent", "failed"] })
+		.notNull()
+		.default("pending"),
+	error: text("error"),
+	createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+	sentAt: integer("sent_at", { mode: "timestamp_ms" })
+});
+export type EmailMessage = typeof emailMessages.$inferSelect;
+
+export const emailRecipients = sqliteTable(
+	"email_recipients",
+	{
+		id: text("id").primaryKey(),
+		messageId: text("message_id")
+			.notNull()
+			.references(() => emailMessages.id, { onDelete: "cascade" }),
+		email: text("email").notNull(),
+		name: text("name"),
+		studentNames: text("student_names"), // copied when the message is sent
+		source: text("source", { enum: ["parent", "additional"] }).notNull(),
+		openToken: text("open_token").notNull().unique(),
+		firstOpenedAt: integer("first_opened_at", { mode: "timestamp_ms" }),
+		lastOpenedAt: integer("last_opened_at", { mode: "timestamp_ms" }),
+		openCount: integer("open_count").notNull().default(0)
+	},
+	(table) => [unique("email_recipient_unique").on(table.messageId, table.email)]
+);
+export type EmailRecipient = typeof emailRecipients.$inferSelect;

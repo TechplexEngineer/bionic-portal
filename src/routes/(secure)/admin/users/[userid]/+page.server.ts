@@ -32,6 +32,8 @@ export const actions: Actions = {
 		}
 
 		const updateData: Partial<typeof table.user.$inferInsert> = { username, role };
+		// Anyone can register as a mentor again, so leaving the role also gives up email access.
+		if (role !== "mentor") updateData.canEmailParents = false;
 
 		try {
 			await locals.db.update(table.user).set(updateData).where(eq(table.user.id, params.userid));

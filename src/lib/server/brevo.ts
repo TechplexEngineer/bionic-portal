@@ -35,13 +35,39 @@ export async function sendParentFormInvite(
 	);
 }
 
+type Sender = { name: string; email: string };
+
 export async function sendEmail(
 	to: { email: string; name?: string }[],
 	subject: string,
 	htmlContent: string,
 	apiKey: string,
-	sender = { name: "Bionic Portal", email: "no-reply@team4909.org" }
+	sender: Sender = { name: "Bionic Portal", email: "no-reply@team4909.org" }
 ) {
+	return postEmail({ sender, to, subject, htmlContent }, apiKey, 10000);
+}
+
+export const MAX_BATCH_RECIPIENTS = 1000;
+
+/**
+ * Sends one message to many people in a single call, each getting their own copy. `{{params.x}}`
+ * in the HTML is filled in from that person's `params`. Brevo takes or refuses the whole batch.
+ */
+export async function sendBatchEmail(
+	recipients: { email: string; name?: string; params: Record<string, string> }[],
+	subject: string,
+	htmlContent: string,
+	apiKey: string,
+	sender: Sender
+) {
+	const messageVersions = recipients.map(({ params, ...to }) => ({ to: [to], params }));
+	return postEmail({ sender, subject, htmlContent, messageVersions }, apiKey, 25000);
+}
+
+/** Brevo answered and refused, so nothing was sent. Any other error leaves that unknown. */
+export class EmailRejectedError extends Error {}
+
+async function postEmail(body: object, apiKey: string, timeout: number) {
 	if (!apiKey.trim()) throw new Error("BREVO_API_KEY is required");
 	const response = await fetch("https://api.brevo.com/v3/smtp/email", {
 		method: "POST",
@@ -50,10 +76,13 @@ export async function sendEmail(
 			"api-key": apiKey,
 			"content-type": "application/json"
 		},
-		body: JSON.stringify({ sender, to, subject, htmlContent }),
-		signal: AbortSignal.timeout(10000)
+		body: JSON.stringify(body),
+		signal: AbortSignal.timeout(timeout)
 	});
 	// Provider responses may contain recipient details; do not include them in errors.
+	if (response.status >= 400 && response.status < 500) {
+		throw new EmailRejectedError(`Email delivery failed (${response.status})`);
+	}
 	if (!response.ok) throw new Error(`Email delivery failed (${response.status})`);
 	return response.json();
 }

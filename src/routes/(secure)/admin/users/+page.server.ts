@@ -1,13 +1,15 @@
 import { fail, redirect } from "@sveltejs/kit";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import * as table from "$lib/server/db/schema";
 import * as auth from "$lib/server/auth";
+import { canWriteAdmin } from "$lib/server/adminAccess";
 import type { Actions, PageServerLoad } from "./$types";
 
 export const load = (async ({ locals }) => {
 	const users = await locals.db.query.user.findMany();
 	return {
 		users,
+		canChangeEmailAccess: canWriteAdmin(locals.user),
 		canImpersonate: locals.user?.username.trim().toLowerCase() === "blake@team4909.org"
 	};
 }) satisfies PageServerLoad;
@@ -26,6 +28,28 @@ export const actions: Actions = {
 		}
 
 		await locals.db.delete(table.user).where(eq(table.user.id, id));
+		return { success: true };
+	},
+
+	setEmailAccess: async ({ locals, request }) => {
+		if (!canWriteAdmin(locals.user)) {
+			return fail(403, { message: "Only admins can change who can email parents" });
+		}
+
+		const formData = await request.formData();
+		const id = formData.get("id");
+		if (typeof id !== "string" || id.trim() === "") {
+			return fail(400, { message: "Invalid user ID" });
+		}
+
+		const updated = await locals.db
+			.update(table.user)
+			.set({ canEmailParents: formData.get("allowed") === "on" })
+			.where(and(eq(table.user.id, id), eq(table.user.role, "mentor")))
+			.returning({ id: table.user.id });
+		if (updated.length === 0) {
+			return fail(409, { message: "That user isn't a mentor anymore. Reload the page." });
+		}
 		return { success: true };
 	},
 

@@ -19,7 +19,7 @@ describe("magic-link routes", () => {
 		vi.resetAllMocks();
 		sqlite = new Database(":memory:");
 		sqlite.exec(`CREATE TABLE magic_codes (email TEXT PRIMARY KEY, code TEXT NOT NULL, expires_at INTEGER NOT NULL);
-		CREATE TABLE user (id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL, role TEXT NOT NULL, mentor_approved INTEGER NOT NULL DEFAULT 1);
+		CREATE TABLE user (id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL, role TEXT NOT NULL, mentor_approved INTEGER NOT NULL DEFAULT 1, can_email_parents INTEGER NOT NULL DEFAULT 0);
 		CREATE TABLE passkey (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, public_key TEXT NOT NULL, counter INTEGER NOT NULL, transports TEXT NOT NULL, created_at INTEGER NOT NULL, name TEXT NOT NULL);
 		CREATE TABLE session (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL);`);
 		db = drizzle(sqlite) as unknown as DbInstance;

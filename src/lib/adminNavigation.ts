@@ -1,3 +1,4 @@
+import { canEmailParents } from "$lib/communication/access";
 import type { Page } from "$lib/components/DashHeader.svelte";
 
 export const adminNavPages: Page[] = [
@@ -72,6 +73,14 @@ export const adminNavPages: Page[] = [
 		]
 	},
 	{
+		name: "Communication",
+		route: "/admin/communication",
+		nested: [
+			{ name: "New message", route: "/admin/communication" },
+			{ name: "Sent messages", route: "/admin/communication/sent" }
+		]
+	},
+	{
 		name: "Shop",
 		route: "/admin/shop",
 		nested: [
@@ -92,3 +101,9 @@ export const adminNavPages: Page[] = [
 		]
 	}
 ];
+
+export function adminNavPagesFor(user: App.Locals["user"] | undefined): Page[] {
+	return adminNavPages.filter(
+		(page) => page.route !== "/admin/communication" || canEmailParents(user)
+	);
+}

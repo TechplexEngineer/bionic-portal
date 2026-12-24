@@ -36,7 +36,8 @@ export async function validateSessionToken(token: string, db: DbInstance) {
 			user: {
 				id: table.user.id,
 				username: table.user.username,
-				role: table.user.role
+				role: table.user.role,
+				canEmailParents: table.user.canEmailParents
 			},
 			session: table.session
 		})

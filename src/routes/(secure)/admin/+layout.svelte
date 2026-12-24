@@ -9,10 +9,10 @@
 	import { page } from "$app/state";
 
 	import DashHeader from "$lib/components/DashHeader.svelte";
-	import { adminNavPages } from "$lib/adminNavigation";
+	import { adminNavPagesFor } from "$lib/adminNavigation";
 	import type { LayoutProps } from "./$types";
 
-	let { children }: LayoutProps = $props();
+	let { children, data }: LayoutProps = $props();
 
 	onNavigate(() => {
 		// Reset page title on navigation
@@ -32,6 +32,6 @@
 </svelte:head>
 
 <div class="container">
-	<DashHeader pages={adminNavPages} />
+	<DashHeader pages={adminNavPagesFor(data.user)} />
 </div>
 {@render children()}
