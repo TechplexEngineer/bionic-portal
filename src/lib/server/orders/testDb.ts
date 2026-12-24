@@ -21,16 +21,16 @@ CREATE TABLE kv_store (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL,
 	updated_at INTEGER DEFAULT CURRENT_TIMESTAMP NOT NULL);
 `;
 
-const ordersMigration = readFileSync("drizzle/0022_orders.sql", "utf8");
-const inventoryMigration = readFileSync("drizzle/0024_inventory.sql", "utf8");
+const ordersMigrations = ["0022_orders", "0023_vendor_sender_decides", "0024_inventory"].map(
+	(name) => readFileSync(`drizzle/${name}.sql`, "utf8")
+);
 
 /** In-memory SQLite with the orders tables; `.batch` is absent so `runBatch` runs in order. */
 export function createTestDb(): DbInstance {
 	const sqlite = new Database(":memory:");
 	sqlite.pragma("foreign_keys = ON");
 	sqlite.exec(supportingTables);
-	sqlite.exec(ordersMigration);
-	sqlite.exec(inventoryMigration);
+	for (const migration of ordersMigrations) sqlite.exec(migration);
 	return drizzle(sqlite, { schema }) as unknown as DbInstance;
 }
 

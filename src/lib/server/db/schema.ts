@@ -566,6 +566,8 @@ export const orderVendors = sqliteTable(
 		name: text("name").notNull(),
 		nameKey: text("name_key").notNull(),
 		emailSources: text("email_sources").notNull().default(""),
+		/** Every email from `emailSources` is this vendor's, whatever name is read in it. */
+		senderDecides: integer("sender_decides", { mode: "boolean" }).notNull().default(false),
 		instructions: text("instructions").notNull().default(""),
 		changedBy: text("changed_by"),
 		changedAt: integer("changed_at", { mode: "timestamp_ms" }),

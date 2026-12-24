@@ -26,11 +26,21 @@ vi.mock("$app/forms", () => ({
 afterEach(cleanup);
 
 const vendors = [
-	{ id: "a", name: "AndyMark", from: "andymark.com", text: "", by: "", waiting: 2, orders: 0 },
+	{
+		id: "a",
+		name: "AndyMark",
+		from: "andymark.com",
+		senderDecides: false,
+		text: "",
+		by: "",
+		waiting: 2,
+		orders: 0
+	},
 	{
 		id: "w",
 		name: "West Coast",
 		from: "wcp.com",
+		senderDecides: true,
 		text: "Part starts WCP-.",
 		by: "Alex Chen, Nov 2",
 		waiting: 0,
@@ -58,6 +68,22 @@ describe("vendors page", () => {
 		expect(screen.getByText("2 to review")).toBeInTheDocument();
 		expect(screen.getByText("Has instructions")).toBeInTheDocument();
 		expect(screen.getByText("No instructions")).toBeInTheDocument();
+	});
+
+	it("lets an admin turn on always using the vendor for its senders", async () => {
+		const label = "Always use this vendor for emails from these senders";
+		show(true, "a");
+		const box = screen.getByLabelText(label);
+		expect(box).not.toBeChecked();
+		await fireEvent.click(box);
+		expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+		cleanup();
+		show(true, "w");
+		expect(screen.getByLabelText(label)).toBeChecked();
+		cleanup();
+		show(false, "w");
+		expect(screen.queryByLabelText(label)).toBeNull();
+		expect(screen.getByText("Always used for emails from these senders.")).toBeInTheDocument();
 	});
 
 	it("shows the save notice", async () => {

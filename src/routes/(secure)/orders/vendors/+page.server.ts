@@ -31,6 +31,7 @@ export const load = (async ({ locals, url }) => {
 			id: v.id,
 			name: v.name,
 			from: v.emailSources,
+			senderDecides: v.senderDecides,
 			text: v.instructions,
 			by: changedLine(v, today),
 			waiting: v.waiting,
@@ -44,6 +45,7 @@ const fields = async (request: Request) => {
 	return {
 		id: String(form.get("id") ?? ""),
 		from: String(form.get("from") ?? ""),
+		senderDecides: form.has("senderDecides"),
 		text: String(form.get("text") ?? "")
 	};
 };
@@ -51,10 +53,11 @@ const fields = async (request: Request) => {
 export const actions = {
 	save: async ({ locals, request }) => {
 		const admin = requireOrdersAdmin(locals);
-		const { id, from, text } = await fields(request);
+		const { id, from, senderDecides, text } = await fields(request);
 		const result = await saveVendor(locals.db, {
 			id,
 			emailSources: from,
+			senderDecides,
 			instructions: text,
 			by: await displayName(locals.db, admin)
 		});
