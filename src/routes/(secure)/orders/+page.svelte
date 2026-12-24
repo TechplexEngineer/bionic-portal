@@ -40,7 +40,7 @@
 		field.focus();
 	};
 
-	/** Opens an order in the list and moves there; one that is not listed is loaded first. */
+	/** Opens an order in the list and focuses it; one that is not listed is loaded first. */
 	async function showOrder(id: string) {
 		if (!data.orders.some((o) => o.id === id)) {
 			await goto(`/orders?open=${encodeURIComponent(id)}`, { noScroll: true, keepFocus: true });
@@ -50,9 +50,7 @@
 		filter = "All";
 		openId = id;
 		await tick();
-		const row = document.getElementById(`order-${id}`);
-		row?.scrollIntoView({ block: "center" });
-		row?.querySelector("button")?.focus({ preventScroll: true });
+		document.getElementById(`order-${id}`)?.querySelector("button")?.focus();
 	}
 
 	/** The button that was pressed is gone, and its row may be in another group or filtered out. */

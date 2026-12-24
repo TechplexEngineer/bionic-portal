@@ -17,10 +17,7 @@ vi.mock("$app/forms", () => ({
 	}
 }));
 
-beforeEach(() => {
-	Element.prototype.scrollIntoView = vi.fn();
-	goto.mockClear();
-});
+beforeEach(() => goto.mockClear());
 afterEach(cleanup);
 
 const orders = FIXTURE_ORDERS.map((o, n): OrderView => {
