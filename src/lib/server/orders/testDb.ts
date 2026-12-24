@@ -21,9 +21,12 @@ CREATE TABLE kv_store (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL,
 	updated_at INTEGER DEFAULT CURRENT_TIMESTAMP NOT NULL);
 `;
 
-const ordersMigrations = ["0022_orders", "0023_vendor_sender_decides", "0023_inventory"].map(
-	(name) => readFileSync(`drizzle/${name}.sql`, "utf8")
-);
+const ordersMigrations = [
+	"0022_orders",
+	"0023_vendor_sender_decides",
+	"0023_inventory",
+	"0025_order_po_and_original_readings"
+].map((name) => readFileSync(`drizzle/${name}.sql`, "utf8"));
 
 /** In-memory SQLite with the orders tables; `.batch` is absent so `runBatch` runs in order. */
 export function createTestDb(): DbInstance {

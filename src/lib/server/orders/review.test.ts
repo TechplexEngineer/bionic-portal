@@ -723,7 +723,7 @@ describe("the posted form", () => {
 	const row = (over = {}) => ({ name: "x", sku: "", qty: "1", each: "", flag: "", ...over });
 
 	it("reads what was typed, without blank rows and hidden fields", () => {
-		expect(post([draft()])).toEqual({ readings: [reading()] });
+		expect(post([draft()])).toEqual({ readings: [reading({ poNumber: null })] });
 		const items = [row({ each: "$0.1234", qty: " 9999 " }), row({ name: "" })];
 		expect(post([draft({ items, discount: "-5.00", orderDate: "" })])).toMatchObject({
 			readings: [{ items: [{ qty: 9999, unitCents: 12.34 }], discountCents: 500, orderDate: null }]
@@ -731,7 +731,20 @@ describe("the posted form", () => {
 		expect(post([draft({ type: "shipping", items: [row({ qty: "?" })] })])).toMatchObject({
 			readings: [{ type: "shipping", items: [], totalCents: null }]
 		});
-		expect(post([draft({ type: "none" }), draft()])).toEqual({ readings: [reading()] });
+		expect(post([draft({ type: "none" }), draft()])).toEqual({
+			readings: [reading({ poNumber: null })]
+		});
+		// A page opened before the PO number was added doesn't send it.
+		const old = { ...draft(), poNumber: undefined };
+		expect(post([old])).toEqual({ readings: [reading({ poNumber: null })] });
+		const shipment = draft({
+			vendor: "McMaster-Carr",
+			orderNumber: "7146841-01",
+			poNumber: "0127JSMITH"
+		});
+		expect(post([shipment])).toMatchObject({
+			readings: [{ orderNumber: "7146841", poNumber: "0127JSMITH" }]
+		});
 	});
 
 	it.each([

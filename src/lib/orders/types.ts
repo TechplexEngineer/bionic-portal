@@ -13,6 +13,8 @@ export type Reading = {
 	type: "order" | "shipping" | "none";
 	vendor: string;
 	orderNumber: string;
+	/** The purchase order, when printed next to an order number of the vendor's own. */
+	poNumber?: string | null;
 	orderDate: string | null;
 	items: ReadingItem[];
 	shippingCents: number | null;

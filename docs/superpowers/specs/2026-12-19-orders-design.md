@@ -22,6 +22,9 @@ order, follows the parcels, and lets the team request parts.
 ## Orders
 
 - One order = vendor + order number, compared ignoring case and punctuation (`#S-1016` = `s1016`).
+- A purchase order is the team's own number and can be used again. It only finds an order for an email without
+  an order number, and only when one order of that vendor within 180 days has it.
+- An email more than 180 days from the order its number leads to is held for review.
 - Stored status only moves up: Placed → Shipped → Delivered. "Unknown" is worked out when shown:
   Placed for more than 14 days with no parcel, or Shipped with no parcel update for more than 45 days.
 - Groups: "Not here yet", "Delivered", and "No delivery update" for Unknown orders older than 60 days.

@@ -1,7 +1,7 @@
 import { z } from "zod/v4";
 import { parseMoney } from "$lib/orders/format";
 import { visibleDraft, type Draft } from "$lib/orders/review";
-import { compactKey } from "$lib/orders/text";
+import { compactKey, withoutShipment } from "$lib/orders/text";
 import type { Reading } from "$lib/orders/types";
 import type { Confirmed } from "./apply";
 
@@ -76,6 +76,7 @@ class Problem extends Error {}
 const headSchema = z.object({
 	vendor: line("The vendor", 100),
 	orderNumber: line("The order number", 100),
+	poNumber: line("The PO number", 100),
 	orderDate: z
 		.string()
 		.refine((text) => !text || isRealDate(text), "The order date isn’t a real date."),
@@ -92,6 +93,8 @@ const postedSchema = z
 			type: z.enum(["order", "shipping", "none"]),
 			vendor: text,
 			orderNumber: text,
+			/** Missing from a page opened before this field was added. */
+			poNumber: text.default(""),
 			orderDate: text,
 			items: z
 				.array(
@@ -119,7 +122,7 @@ function toReading(posted: Draft): Reading {
 	const draft = visibleDraft(posted);
 	const head = headSchema.safeParse(draft);
 	if (!head.success) throw new Problem(head.error.issues[0].message);
-	const { vendor, orderNumber, orderDate, shipping, tax, discount, total } = head.data;
+	const { vendor, orderNumber, poNumber, orderDate, shipping, tax, discount, total } = head.data;
 	const items = rows(
 		"Item",
 		draft.items,
@@ -132,13 +135,14 @@ function toReading(posted: Draft): Reading {
 		parcelSchema,
 		(p) => !(p.carrier + p.trackingNumber).trim()
 	);
-	if (draft.type === "order" && !items.length && !orderNumber && total === null) {
+	if (draft.type === "order" && !items.length && !orderNumber && !poNumber && total === null) {
 		throw new Problem("Enter the items, or choose “Not about an order”.");
 	}
 	return {
 		type: draft.type,
 		vendor,
-		orderNumber,
+		orderNumber: withoutShipment(vendor, orderNumber),
+		poNumber: poNumber || null,
 		orderDate: orderDate || null,
 		items,
 		shippingCents: shipping,

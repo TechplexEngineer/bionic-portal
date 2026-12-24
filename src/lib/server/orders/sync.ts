@@ -513,7 +513,7 @@ async function readClaimed(
 		readings,
 		vendorId: vendor?.id
 	});
-	const doubt = answer.doubt ?? (await findDoubt(db, readings));
+	const doubt = answer.doubt ?? (await findDoubt(db, readings, localDate(email.receivedAt)));
 	if (doubt) return held(doubt);
 	if (lost) {
 		return {
@@ -588,7 +588,7 @@ async function claimAndRead(deps: SyncDeps, emailId: string): Promise<Processed>
 				status,
 				reason,
 				result,
-				...(readings ? { readings } : {}),
+				...(readings ? { readings, aiReadings: readings } : {}),
 				...(vendorId ? { vendorId } : {}),
 				claimedAt: null,
 				version: sql`${orderEmails.version} + 1`

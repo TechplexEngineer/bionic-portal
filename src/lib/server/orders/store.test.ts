@@ -70,26 +70,36 @@ describe("findOrder", () => {
 	it("finds by vendor and number, with its items and parcels", async () => {
 		const db = createTestDb();
 		const id = await addOrder(db, "S-1", "andymark/s1", "1Z999");
-		const found = await findOrder(db, reading({ orderNumber: "#s1" }));
+		const found = await findOrder(db, reading({ orderNumber: "#s1" }), "2026-12-19");
 		expect(found).toMatchObject({ id, vendor: { name: "AndyMark" }, items: [] });
 		expect(found?.parcels).toHaveLength(1);
-		expect(await findOrder(db, reading({ orderNumber: "S-1", vendor: "REV" }))).toBeNull();
+		expect(
+			await findOrder(db, reading({ orderNumber: "S-1", vendor: "REV" }), "2026-12-19")
+		).toBeNull();
 		expect(await loadOrder(db, "nope")).toBeNull();
 	});
 
 	it("finds by tracking number when there is no order number", async () => {
 		const db = createTestDb();
 		const id = await addOrder(db, "S-1", "andymark/s1", "1Z999");
-		expect((await findOrder(db, reading({ parcels: [parcel] })))?.id).toBe(id);
+		expect((await findOrder(db, reading({ parcels: [parcel] }), "2026-12-19"))?.id).toBe(id);
 		expect(
-			(await findOrder(db, reading({ vendor: "UPS", orderNumber: "S1", parcels: [parcel] })))?.id
+			(
+				await findOrder(
+					db,
+					reading({ vendor: "UPS", orderNumber: "S1", parcels: [parcel] }),
+					"2026-12-19"
+				)
+			)?.id
 		).toBe(id);
 	});
 
 	it("does not take another order's number for this one because they share a parcel", async () => {
 		const db = createTestDb();
 		await addOrder(db, "S-1", "andymark/s1", "1Z999");
-		expect(await findOrder(db, reading({ orderNumber: "S-2", parcels: [parcel] }))).toBeNull();
+		expect(
+			await findOrder(db, reading({ orderNumber: "S-2", parcels: [parcel] }), "2026-12-19")
+		).toBeNull();
 	});
 
 	it("finds by a long number, for shipping updates only", async () => {
@@ -97,16 +107,20 @@ describe("findOrder", () => {
 		const number = "9".repeat(80);
 		const id = await addOrder(db, number, `andymark/${number}`);
 		const update = reading({ vendor: "", orderNumber: number });
-		expect((await findOrder(db, update))?.id).toBe(id);
-		expect((await findOrder(db, { ...update, vendor: "FedEx" }))?.id).toBe(id);
-		expect(await findOrder(db, { ...update, type: "order" })).toBeNull();
+		expect((await findOrder(db, update, "2026-12-19"))?.id).toBe(id);
+		expect((await findOrder(db, { ...update, vendor: "FedEx" }, "2026-12-19"))?.id).toBe(id);
+		expect(await findOrder(db, { ...update, type: "order" }, "2026-12-19")).toBeNull();
 	});
 
 	it("finds by number alone when the vendor is blank and only one order fits", async () => {
 		const db = createTestDb();
 		const id = await addOrder(db, "S-1", "andymark/s1");
-		expect((await findOrder(db, reading({ vendor: "", orderNumber: "S-1" })))?.id).toBe(id);
+		expect(
+			(await findOrder(db, reading({ vendor: "", orderNumber: "S-1" }), "2026-12-19"))?.id
+		).toBe(id);
 		await addOrder(db, "S-1", "rev/s1");
-		expect(await findOrder(db, reading({ vendor: "", orderNumber: "S-1" }))).toBeNull();
+		expect(
+			await findOrder(db, reading({ vendor: "", orderNumber: "S-1" }), "2026-12-19")
+		).toBeNull();
 	});
 });

@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { compactKey, normalizeText, orderKey, scoreText, vendorKey, wordSimilarity } from "./text";
+import {
+	compactKey,
+	normalizeText,
+	orderKey,
+	packSizes,
+	scoreText,
+	vendorKey,
+	vendorNumbers,
+	wordSimilarity
+} from "./text";
 
 describe("text rules", () => {
 	it("normalizes units and punctuation", () => {
@@ -27,5 +36,31 @@ describe("text rules", () => {
 		expect(orderKey("AndyMark", null)).toBeNull();
 		expect(orderKey("AndyMark", "  # ")).toBeNull();
 		expect(orderKey("AndyMark", "S-1013")).not.toBe(orderKey("REV Robotics", "S-1013"));
+	});
+});
+
+it("finds pack sizes in names, and no other numbers", () => {
+	const sizes = {
+		"20-Pack R4-2RS Bearings": [20],
+		"ARRIS Carbon Fiber Tubes (2PCS)": [2],
+		"QWORK Cable Carrier Drag Chain, 4 Pack": [4],
+		"Drill America #11 Cobalt Drill Bit (Pack of 12)": [12],
+		"Washer, Packs of 1,000": [1000],
+		"2 Stage Kit": [],
+		"20T gear, 1/2 in hex": [],
+		"Backpack 30L": []
+	};
+	for (const [name, found] of Object.entries(sizes)) expect(packSizes(name)).toEqual(found);
+});
+
+it("tells McMaster-Carr's own number from the purchase order", () => {
+	const numbers = (order: string, po = "") => vendorNumbers("McMaster-Carr", order, po);
+	const both = { orderNumber: "7146841", poNumber: "0127JSMITH" };
+	expect(numbers("7146841", "0127JSMITH")).toEqual(both);
+	expect(numbers("7146841-01", "0127JSMITH")).toEqual(both);
+	expect(numbers("0127JSMITH")).toEqual({ orderNumber: "", poNumber: "0127JSMITH" });
+	expect(vendorNumbers("The Thrifty Bot", "TTB1234567-01", "")).toEqual({
+		orderNumber: "TTB1234567-01",
+		poNumber: null
 	});
 });

@@ -22,6 +22,7 @@
 			: [
 					["Vendor", draft.vendor],
 					["Order number", draft.orderNumber],
+					...(draft.poNumber ? [["PO number", draft.poNumber]] : []),
 					["Order date", draft.orderDate && fullDate(draft.orderDate)]
 				]),
 		...(draft.parcels.length

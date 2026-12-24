@@ -121,7 +121,7 @@ const withBatch = (before?: () => Promise<unknown>): DbInstance => {
 const orderNumbered = async (number: string) =>
 	(await allOrders()).find((o) => o.orderNumber === number)!;
 const keepOrder = async (_: DbInstance, emailId: string, [reading]: Reading[]) =>
-	keepOrders(db, emailId, [(await findOrder(db, reading))!]);
+	keepOrders(db, emailId, [(await findOrder(db, reading, "2026-12-19"))!]);
 const vendors = () => db.select().from(table.orderVendors);
 const links = () => db.select().from(table.orderEmailLinks);
 
@@ -143,7 +143,7 @@ describe("filling", () => {
 		]);
 
 		const receipt = confirmation({ vendor: "rev robotics", orderNumber: "#s-1015" });
-		expect(await findDoubt(db, [receipt])).toBeNull();
+		expect(await findDoubt(db, [receipt], "2026-12-19")).toBeNull();
 		const second = await apply([receipt]);
 		expect(second.did).toEqual(["Nothing new"]);
 		expect(second.result).toBe("Order S-1015: nothing new");
@@ -343,7 +343,7 @@ describe("replacing", () => {
 		expect(order.items.map((i) => i.qty)).toEqual([2, 1]);
 		expect((await links())[0].did).toBe("Created the order with 2 items, updated the order");
 
-		expect(await findDoubt(db, [confirmation()])).toMatchObject({
+		expect(await findDoubt(db, [confirmation()], "2026-12-19")).toMatchObject({
 			result: "Order S-1015: quantity and total changed"
 		});
 		expect((await apply([confirmation()])).doubt).toBeDefined();
@@ -622,7 +622,7 @@ describe("keepOrders", () => {
 });
 
 describe("findDoubt", () => {
-	const doubt = (...readings: Reading[]) => findDoubt(db, readings);
+	const doubt = (...readings: Reading[]) => findDoubt(db, readings, "2026-12-19");
 
 	it("has none for a clear email, a missing receipt total or a non-order", async () => {
 		expect(await doubt(confirmation())).toBeNull();
@@ -725,7 +725,7 @@ describe("carriers are not vendors", () => {
 	it("keeps the vendor when an admin adds a parcel to a carrier's email", async () => {
 		await apply([confirmation({ parcels: [UPS] })]);
 		const notice = shipping({ vendor: "UPS", orderNumber: "" });
-		expect(await findDoubt(db, [notice])).toBeNull();
+		expect(await findDoubt(db, [notice], "2026-12-19")).toBeNull();
 		const { email } = await apply([notice]);
 		await apply([{ ...notice, parcels: [UPS, ONTRAC] }], "replace", email);
 		const order = await onlyOrder();
@@ -755,8 +755,8 @@ describe("carriers are not vendors", () => {
 	it("finds a carrier's order by number when exactly one order has it", async () => {
 		await apply([confirmation()]);
 		const notice = shipping({ vendor: "FedEx", parcels: [FEDEX] });
-		expect(await findDoubt(db, [notice])).toBeNull();
-		expect(await findDoubt(db, [{ ...notice, vendor: "" }])).toBeNull();
+		expect(await findDoubt(db, [notice], "2026-12-19")).toBeNull();
+		expect(await findDoubt(db, [{ ...notice, vendor: "" }], "2026-12-19")).toBeNull();
 		expect((await apply([notice])).result).toBe("Order S-1015: added FedEx tracking number");
 		await apply([shipping({ vendor: "", parcels: [UPS] })], "replace");
 		expect((await onlyOrder()).parcels).toHaveLength(2);
@@ -765,7 +765,7 @@ describe("carriers are not vendors", () => {
 	it("holds a carrier's email when no order, or more than one, has the number", async () => {
 		const notice = shipping({ vendor: "UPS" });
 		const held = { result: "No matching order" };
-		expect(await findDoubt(db, [notice])).toMatchObject(held);
+		expect(await findDoubt(db, [notice], "2026-12-19")).toMatchObject(held);
 		expect(await apply([notice])).toMatchObject({ did: [], orderIds: [], doubt: held });
 		expect(await allOrders()).toEqual([]);
 		for (const vendor of [
@@ -778,15 +778,15 @@ describe("carriers are not vendors", () => {
 			"LaserShip",
 			"OnTrac"
 		]) {
-			expect(await findDoubt(db, [{ ...notice, vendor }])).toMatchObject(held);
+			expect(await findDoubt(db, [{ ...notice, vendor }], "2026-12-19")).toMatchObject(held);
 		}
 		await apply([confirmation()]);
 		await apply([confirmation({ vendor: "AndyMark" })]);
-		expect(await findDoubt(db, [notice])).toMatchObject(held);
+		expect(await findDoubt(db, [notice], "2026-12-19")).toMatchObject(held);
 	});
 
 	it("never makes a carrier the vendor of a new order", async () => {
-		expect(await findDoubt(db, [confirmation({ vendor: "UPS" })])).toMatchObject({
+		expect(await findDoubt(db, [confirmation({ vendor: "UPS" })], "2026-12-19")).toMatchObject({
 			result: "No vendor found"
 		});
 		await apply([shipping({ vendor: "UPS" })], "replace");
@@ -1209,7 +1209,7 @@ it("says that the email moved when its order merges into another", async () => {
 describe("two emails at the same moment", () => {
 	it("returns a doubt when an email applied just before this one disagrees", async () => {
 		const other = confirmation({ items: [NEO, { ...FLEX, qty: 1 }], totalCents: 27000 });
-		expect(await findDoubt(db, [other])).toBeNull();
+		expect(await findDoubt(db, [other], "2026-12-19")).toBeNull();
 		await apply([confirmation()]);
 		const before = await onlyOrder();
 		const fine = confirmation({ orderNumber: "S-2" });

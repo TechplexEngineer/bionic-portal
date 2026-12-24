@@ -168,6 +168,11 @@ function rebuild(
 	const status = statusFrom(parcels, readings);
 	if (!order.arrivedBy && status !== order.status) changes.status = status;
 
+	const isPo = (r: Reading) => !!r.poNumber && r.poNumber === order.poNumber;
+	if (leaving.some(isPo) && !readings.some(isPo)) {
+		changes.poNumber = readings.find((r) => r.poNumber)?.poNumber ?? null;
+	}
+
 	const receipts = about.flatMap((email) => {
 		const parts = email.filter((r) => r.type === "order");
 		return parts.length ? [parts.reduce(combineReadings)] : [];

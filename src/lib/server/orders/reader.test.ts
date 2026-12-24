@@ -434,3 +434,26 @@ describe("prices as vendors print them", () => {
 		expect((await read({ total: "$546.39 USD" })).totalCents).toBe(54639);
 	});
 });
+
+describe("a quantity that is also the pack size", () => {
+	const read = async (item: Record<string, string>, total: string) => {
+		const items = [{ sku: "", unit_price: "", line_total: "", unclear: "", ...item }];
+		const { ai } = fake({ response: { orders: [order({ items, shipping: "", total })] } });
+		return ok(await readEmail(ai, email))[0].items[0];
+	};
+	const name = "20-Pack R4-2RS Bearings";
+
+	it("is marked, also when a price worked out from the line total adds up", async () => {
+		const item = await read({ name, quantity: "20", line_total: "$12.00" }, "$12.00");
+		expect(item).toMatchObject({ qty: 20, unitCents: 60 });
+		expect(item.flag).toContain("pieces in the pack");
+		expect((await read({ name, quantity: "20", unit_price: "$12.00" }, "")).flag).not.toBe("");
+	});
+
+	it("is fine when the printed prices prove it", async () => {
+		const line = { name, quantity: "20", unit_price: "$12.00", line_total: "$240.00" };
+		expect((await read(line, "")).flag).toBe("");
+		expect((await read({ ...line, line_total: "" }, "$240.00")).flag).toBe("");
+		expect((await read({ name, quantity: "1", line_total: "$12.00" }, "$12.00")).flag).toBe("");
+	});
+});

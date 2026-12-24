@@ -286,7 +286,7 @@
 				const field = (label, object, key, width = "col-6") => {
 					const input = el(key === "name" ? "textarea" : "input", {
 						className: "form-control form-control-sm",
-						value: object[key],
+						value: object[key] ?? "",
 						...(key === "name" ? { rows: 2 } : {})
 					});
 					const hint = el(
@@ -378,6 +378,7 @@
 									),
 									field("Vendor", o, "vendor"),
 									field("Order number", o, "order_number"),
+									field("PO number", o, "po_number"),
 									field("Order date", o, "order_date")
 								),
 								el("h3", { className: "h6 mt-3" }, `Items (${o.items.length})`),
@@ -460,6 +461,7 @@
 						kind: "order",
 						vendor: "",
 						order_number: "",
+						po_number: "",
 						order_date: "",
 						items: [],
 						shipping: "",

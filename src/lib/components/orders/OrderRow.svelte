@@ -110,7 +110,9 @@
 			{/if}
 			<div class="d-flex flex-wrap align-items-center gap-2 mt-3">
 				<span class="text-body-secondary me-2"
-					>{order.orderNumber ? `Order ${order.orderNumber}` : "No order number"}</span
+					>{order.orderNumber ? `Order ${order.orderNumber}` : "No order number"}{order.poNumber
+						? `, PO ${order.poNumber}`
+						: ""}</span
 				>
 				{#if order.receipt}
 					<a

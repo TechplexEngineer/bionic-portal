@@ -22,9 +22,11 @@ describe("buildMessages", () => {
 		expect(system.content).toContain("Prices include tax.");
 	});
 
-	it("says which vendors use their purchase order as the order number", () => {
+	it("says which number is the order's at vendors that print several", () => {
 		const [system] = buildMessages({ ...base, instructions: "" });
-		expect(system.content).toMatch(/McMaster-Carr: order_number is the Purchase Order/);
+		expect(system.content).toMatch(
+			/McMaster-Carr: order_number is the McMaster-Carr Number .* po_number is the Purchase Order/
+		);
 		expect(system.content).toMatch(/AutomationDirect: order_number is the PO number/);
 	});
 

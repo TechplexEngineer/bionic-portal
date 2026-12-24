@@ -15,6 +15,7 @@ export type AnswerOrder = {
 	kind: "order" | "shipping";
 	vendor: string;
 	order_number: string;
+	po_number?: string;
 	order_date: string;
 	items: {
 		name: string;

@@ -13,7 +13,7 @@ import { localDate, trackingUrl } from "$lib/orders/format";
 import type { OrderInput } from "$lib/orders/requests";
 import type { Part } from "$lib/orders/search";
 import { orderGroup, orderNote, parcelNote, shownStatus } from "$lib/orders/status";
-import { itemKey, orderKey } from "$lib/orders/text";
+import { compactKey, itemKey, orderKey } from "$lib/orders/text";
 import type { OrderStatus, ShownStatus } from "$lib/orders/types";
 import { firstEmailAt, newestFirst, onOrAfter, orderDay } from "./orderDay";
 import { TO_REVIEW } from "./waiting";
@@ -27,6 +27,8 @@ export type OrderView = {
 	group: ReturnType<typeof orderGroup>;
 	summary: string;
 	orderNumber: string | null;
+	/** Null when it is the order number too. */
+	poNumber: string | null;
 	totalCents: number | null;
 	parcels: { label: string; url: string | null; note: string }[];
 	note: string;
@@ -243,6 +245,10 @@ export async function loadOrderList(
 				? lines[0].name + (lines.length > 1 ? ` + ${lines.length - 1} more` : "")
 				: "",
 			orderNumber: order.orderNumber,
+			poNumber:
+				compactKey(order.poNumber ?? "") === compactKey(order.orderNumber ?? "")
+					? null
+					: order.poNumber,
 			totalCents:
 				order.totalCents ??
 				(lines.length && lines.every((l) => l.totalCents !== null)

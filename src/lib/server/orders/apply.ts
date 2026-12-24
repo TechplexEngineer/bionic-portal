@@ -14,9 +14,9 @@ import { compactKey, listed, orderKey } from "$lib/orders/text";
 import { checkTotal } from "$lib/orders/totals";
 import type { OrderStatus, Reading } from "$lib/orders/types";
 import { runBatch } from "./batch";
-import { disagreement, findDoubt, needsOrder, NO_ORDER, type Doubt } from "./doubts";
+import { disagreement, findDoubt, needsOrder, NO_ORDER, reusedNumber, type Doubt } from "./doubts";
 import { filledItems, insertItems, itemRows, itemsOver, keepPartNumbers, sameItems } from "./items";
-import { trackedSince } from "./orderDay";
+import { isFarApart, trackedSince } from "./orderDay";
 import {
 	guard,
 	nextVersion,
@@ -114,7 +114,8 @@ async function planReadings(
 	db: DbInstance,
 	readings: Reading[],
 	linked: Linked[],
-	mode: ApplyMode
+	mode: ApplyMode,
+	emailDay: string
 ): Promise<Plan[]> {
 	const plans = readings.map((reading): Plan => ({ reading, orderId: null, fromId: null }));
 	// Only an order this email's details went into can be renamed or moved by correcting the email.
@@ -129,7 +130,7 @@ async function planReadings(
 		return best?.order.id ?? null;
 	};
 	const look = async (plan: Plan) => {
-		plan.orderId = (await findOrder(db, plan.reading))?.id ?? null;
+		plan.orderId = (await findOrder(db, plan.reading, emailDay))?.id ?? null;
 		if (plan.orderId) taken.add(plan.orderId);
 	};
 
@@ -183,6 +184,8 @@ type Context = {
 	written: Set<string>;
 	/** Whether the parcels this email brings can still be tracked. */
 	isRecent: boolean;
+	/** The New York day the email arrived. */
+	emailDay: string;
 };
 
 /** `order` null: create one. `from`: the order this email leaves. */
@@ -209,6 +212,19 @@ function correctedVendor(ctx: Context, reading: Reading): string {
 	return started.some((r) => vendorNameKey(r.vendor) === vendorNameKey(given)) ? "" : given;
 }
 
+/**
+ * The order's number, or null when that is only its purchase order and the reading brings the real one.
+ * A reading from another year is about another order with the same purchase order.
+ */
+const ownNumber = (ctx: Context, order: OrderWithParts, reading: Reading): string | null => {
+	const number = compactKey(order.orderNumber ?? "");
+	const isPo =
+		number === compactKey(reading.poNumber ?? "") &&
+		hasNumber(reading.orderNumber) &&
+		!isFarApart(order.day, reading.orderDate ?? ctx.emailDay);
+	return isPo ? null : order.orderNumber;
+};
+
 /** Works out where a reading goes. Writes nothing. */
 async function resolveTarget(ctx: Context, { reading, orderId, fromId }: Plan): Promise<Target> {
 	const { db } = ctx;
@@ -217,7 +233,7 @@ async function resolveTarget(ctx: Context, { reading, orderId, fromId }: Plan): 
 	let from = fromId ? await loadOrder(db, fromId) : null;
 	// An earlier reading of this email may have just created it.
 	if (!order && needsOrder(reading) && hasNumber(reading.orderNumber)) {
-		order = await findOrder(db, reading);
+		order = await findOrder(db, reading, ctx.emailDay);
 	}
 	const applied = (id: string) =>
 		ctx.written.has(id) || ctx.linked.some((l) => l.applied && l.order.id === id);
@@ -226,11 +242,11 @@ async function resolveTarget(ctx: Context, { reading, orderId, fromId }: Plan): 
 	const corrected = order && replace ? correctedVendor(ctx, reading) : "";
 	const newVendor = order && corrected !== "" && vendorNameKey(corrected) !== order.vendor.nameKey;
 	let vendor = order && !newVendor ? order.vendor.name : vendorOf(reading) || UNKNOWN_VENDOR;
-	let number = replace ? (typed ?? order?.orderNumber ?? null) : (order?.orderNumber ?? typed);
+	const own = order ? ownNumber(ctx, order, reading) : null;
+	let number = replace ? (typed ?? order?.orderNumber ?? null) : (own ?? typed);
 	const key = orderKey(vendor, number);
 	const other = key && key !== order?.orderKey ? await findOrderByKey(db, key) : null;
-	const newNumber =
-		order?.orderNumber && compactKey(number ?? "") !== compactKey(order.orderNumber);
+	const newNumber = own && compactKey(number ?? "") !== compactKey(own);
 
 	if (!order) order = other;
 	else if (other && !replace) number = order.orderNumber;
@@ -298,7 +314,8 @@ async function writeOrder(ctx: Context, plan: Plan): Promise<Written> {
 	if (!order && ctx.mode === "fill" && needsOrder(reading)) return { doubt: NO_ORDER };
 	if (order && ctx.mode === "fill") {
 		// Another email may have been applied since the caller looked for doubts.
-		const doubt = disagreement(order, reading, order.vendor.name);
+		const doubt =
+			reusedNumber(order, reading, ctx.emailDay) ?? disagreement(order, reading, order.vendor.name);
 		if (doubt) return { doubt };
 	}
 	const moved = hasMoved(ctx, target);
@@ -318,7 +335,8 @@ async function writeOrder(ctx: Context, plan: Plan): Promise<Written> {
 					target.vendor === UNKNOWN_VENDOR ? "" : target.vendor,
 					senderDomain(email.fromAddress)
 				);
-	const number = order?.orderNumber && !replace ? order.orderNumber : target.number;
+	const own = order ? ownNumber(ctx, order, reading) : null;
+	const number = own && !replace ? own : target.number;
 	const key = orderKey(vendor.name, number);
 	const isOrder = reading.type === "order";
 	const orderId = order?.id ?? crypto.randomUUID();
@@ -368,13 +386,17 @@ async function writeOrder(ctx: Context, plan: Plan): Promise<Written> {
 		deeds.updated = true;
 	}
 
-	// Date and money
-	const fields = [["orderDate", "Order date"] as const, ...(isOrder ? MONEY_FIELDS : [])];
+	// Date, purchase order and money
+	const fields = [
+		["orderDate", "order date"] as const,
+		["poNumber", "PO number"] as const,
+		...(isOrder ? MONEY_FIELDS.map(([field, label]) => [field, label.toLowerCase()] as const) : [])
+	];
 	// Clearing what this email said clears it on the order, unless another email says it too.
 	const cleared = fields.filter(
 		([field]) =>
 			order &&
-			reading[field] === null &&
+			reading[field] == null &&
 			order[field] !== null &&
 			started.some((r) => r[field] === order[field])
 	);
@@ -390,10 +412,10 @@ async function writeOrder(ctx: Context, plan: Plan): Promise<Written> {
 	}
 	for (const [field, label] of fields) {
 		const value = reading[field];
-		if (!order || value === null || value === order[field]) continue;
+		if (!order || value == null || value === order[field]) continue;
 		if (order[field] === null) {
 			set[field] = replace ? value : ifBlank(orders[field], value);
-			deeds.added.push(`the ${label.toLowerCase()}`);
+			deeds.added.push(`the ${label}`);
 		} else if (replace) {
 			set[field] = value;
 			deeds.updated = true;
@@ -566,6 +588,7 @@ async function writeOrder(ctx: Context, plan: Plan): Promise<Written> {
 					orderNumber: number,
 					orderKey: key,
 					orderDate: reading.orderDate,
+					poNumber: reading.poNumber ?? null,
 					status,
 					...(isOrder
 						? Object.fromEntries(MONEY_FIELDS.map(([field]) => [field, reading[field]]))
@@ -620,7 +643,7 @@ const writeReading = (ctx: Context, plans: Plan[], index: number): Promise<Writt
 	retrying(async (attempt) => {
 		if (attempt === 1) return writeOrder(ctx, plans[index]);
 		ctx.linked = await loadLinked(ctx.db, ctx.email.id);
-		const again = await planReadings(ctx.db, ctx.readings, ctx.linked, ctx.mode);
+		const again = await planReadings(ctx.db, ctx.readings, ctx.linked, ctx.mode, ctx.emailDay);
 		return writeOrder(ctx, again[index]);
 	});
 
@@ -668,10 +691,11 @@ export async function applyReadings(
 		.where(eq(orderEmails.id, email.id))
 		.limit(1);
 	const stored = (row?.readings ?? []).filter((r) => r.type !== "none");
+	const emailDay = localDate(row?.receivedAt ?? new Date());
 	const seen = new Set<string>();
 	if (mode === "replace") {
 		for (const reading of stored) {
-			const order = await findOrder(db, reading);
+			const order = await findOrder(db, reading, emailDay);
 			if (order) seen.add(order.id);
 		}
 	}
@@ -686,9 +710,10 @@ export async function applyReadings(
 		stored,
 		seen,
 		written: new Set(),
-		isRecent: !!row && localDate(row.receivedAt) >= trackedSince(localDate(new Date()))
+		isRecent: !!row && localDate(row.receivedAt) >= trackedSince(localDate(new Date())),
+		emailDay
 	};
-	const plans = await planReadings(db, ctx.readings, ctx.linked, mode);
+	const plans = await planReadings(db, ctx.readings, ctx.linked, mode, emailDay);
 
 	const conflicts: Conflict[] = [];
 	let asking = false;

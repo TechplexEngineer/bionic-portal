@@ -24,6 +24,7 @@ export type Draft = {
 	type: Reading["type"];
 	vendor: string;
 	orderNumber: string;
+	poNumber: string;
 	orderDate: string;
 	items: DraftItem[];
 	shipping: string;
@@ -40,6 +41,7 @@ export const blankDraft = (): Draft => ({
 	type: "order",
 	vendor: "",
 	orderNumber: "",
+	poNumber: "",
 	orderDate: "",
 	items: [blankItem()],
 	shipping: "",
@@ -61,6 +63,7 @@ export const toDraft = (reading: Reading): Draft => ({
 	type: reading.type,
 	vendor: reading.vendor,
 	orderNumber: reading.orderNumber,
+	poNumber: reading.poNumber ?? "",
 	orderDate: reading.orderDate ?? "",
 	items: reading.items.map((i) => ({
 		name: i.name,
@@ -81,10 +84,10 @@ export const toDraft = (reading: Reading): Draft => ({
 export const visibleDraft = (draft: Draft): Draft => {
 	const { items, shipping, tax, discount, total } = { ...blankDraft(), items: [] };
 	if (draft.type === "order") return draft;
-	const { type, vendor, orderNumber, orderDate, parcels, delivered } = draft;
+	const { type, vendor, orderNumber, poNumber, orderDate, parcels, delivered } = draft;
 	const noMoney = { items, shipping, tax, discount, total };
 	return type === "shipping"
-		? { type, vendor, orderNumber, orderDate, ...noMoney, parcels, delivered }
+		? { type, vendor, orderNumber, poNumber, orderDate, ...noMoney, parcels, delivered }
 		: { ...blankDraft(), ...noMoney, type };
 };
 
