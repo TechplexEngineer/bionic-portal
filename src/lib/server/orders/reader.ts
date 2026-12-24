@@ -1,5 +1,7 @@
 import { z } from "zod/v4";
 import { parseMoney } from "$lib/orders/format";
+import { packSizes, vendorNumbers } from "$lib/orders/text";
+import { checkTotal } from "$lib/orders/totals";
 import type { Reading, ReadingItem } from "$lib/orders/types";
 import { buildMessages, READING_SCHEMA, type PromptInput } from "./prompt";
 
@@ -66,6 +68,7 @@ const answerSchema = z.object({
 			kind: z.enum(["order", "shipping"]),
 			vendor: loose,
 			order_number: loose,
+			po_number: loose,
 			order_date: loose,
 			items: z
 				.array(
@@ -147,14 +150,20 @@ const toDiscount = (s: string): number | null => {
 	return amounts.length ? Math.abs(sum) : null;
 };
 
-const toReadings = (answer: z.infer<typeof answerSchema>): Reading[] => {
+const MAYBE_PACK =
+	"The quantity may be the number of pieces in the pack. Check it against the email.";
+
+const toReadings = (answer: z.infer<typeof answerSchema>, from: string): Reading[] => {
 	const readings: Reading[] = [];
 	for (const o of answer.orders) {
 		const items: ReadingItem[] = [];
+		/** Items whose quantity is also their pack size, without a printed line total that proves it. */
+		const maybePacks: { item: ReadingItem; hasPrice: boolean }[] = [];
 		for (const i of o.items) {
 			const qty = toQty(i.quantity);
-			let unitCents = money(i.unit_price.replace(/\s*\/?\s*(ea|each)\.?\s*$/i, ""));
+			const printedCents = money(i.unit_price.replace(/\s*\/?\s*(ea|each)\.?\s*$/i, ""));
 			const lineCents = money(i.line_total);
+			let unitCents = printedCents;
 			if (unitCents == null && qty != null && lineCents != null) {
 				unitCents = Number((lineCents / qty).toFixed(4));
 			}
@@ -165,7 +174,15 @@ const toReadings = (answer: z.infer<typeof answerSchema>): Reading[] => {
 				unitCents,
 				flag: i.unclear.trim()
 			};
-			if (item.name || item.sku) items.push(item);
+			if (!item.name && !item.sku) continue;
+			items.push(item);
+			const isProven =
+				printedCents !== null &&
+				lineCents !== null &&
+				Math.round(printedCents * qty!) === lineCents;
+			if (qty !== null && packSizes(item.name).includes(qty) && !isProven) {
+				maybePacks.push({ item, hasPrice: printedCents !== null });
+			}
 		}
 		const parcels = o.parcels
 			.map((p) => ({
@@ -176,7 +193,11 @@ const toReadings = (answer: z.infer<typeof answerSchema>): Reading[] => {
 		const reading: Reading = {
 			type: o.kind,
 			vendor: o.vendor.trim().slice(0, 100),
-			orderNumber: o.order_number.trim().slice(0, 100),
+			...vendorNumbers(
+				`${o.vendor} ${from}`,
+				o.order_number.trim().slice(0, 100),
+				o.po_number.trim().slice(0, 100)
+			),
 			orderDate: toDate(o.order_date),
 			items,
 			shippingCents: money(o.shipping),
@@ -186,8 +207,14 @@ const toReadings = (answer: z.infer<typeof answerSchema>): Reading[] => {
 			parcels,
 			delivered: o.delivered
 		};
+		// A price worked out from the line total adds up with any quantity, so it proves nothing.
+		const addsUp = checkTotal(reading).matches;
+		for (const { item, hasPrice } of maybePacks) {
+			if (!(hasPrice && addsUp)) item.flag ||= MAYBE_PACK;
+		}
 		const empty =
 			!reading.orderNumber &&
+			!reading.poNumber &&
 			!items.length &&
 			!parcels.length &&
 			reading.totalCents == null &&
@@ -283,7 +310,7 @@ export const readEmail = async (
 		const parsed = answerSchema.safeParse(extractPayload(reply));
 		if (parsed.success) {
 			const { type } = input;
-			const readings = toReadings(parsed.data);
+			const readings = toReadings(parsed.data, input.from);
 			return {
 				ok: true,
 				readings: type ? readings.map((r) => (r.type === "none" ? r : { ...r, type })) : readings

@@ -99,3 +99,34 @@ export const orderKey = (vendor: string, number: string | null): string | null =
 /** "a", "a and b", "a, b and c". */
 export const listed = (parts: string[]): string =>
 	parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+
+/**
+ * How many pieces a product name says are in one pack: "20-Pack", "(2PCS)", "Pack of 1,000". Compared
+ * with a quantity, which must count packs.
+ */
+export const packSizes = (name: string): number[] =>
+	[
+		...name.matchAll(/\b(\d[\d,]*)\s*[-/]?\s*(?:packs?|pk|pcs?|pieces?|count|ct)\b/gi),
+		...name.matchAll(/\b(?:packs?|packages?|sets?|bags?|box(?:es)?)\s+of\s+(\d[\d,]*)/gi)
+	]
+		.map((m) => Number(m[1].replace(/,/g, "")))
+		.filter((n) => n > 1);
+
+const isMcMaster = (text: string) => /mcmaster/i.test(text);
+
+/** McMaster-Carr adds a shipment to its number on packing lists: 7146841-01 is order 7146841. */
+export const withoutShipment = (vendor: string, number: string): string =>
+	isMcMaster(vendor) ? number.trim().replace(/^(\d{5,})-\d{1,2}$/, "$1") : number;
+
+/**
+ * The order's own number and the purchase order, as read. McMaster-Carr's own numbers have no letters,
+ * so anything else is the purchase order, which a customer uses again and must not name the order.
+ */
+export const vendorNumbers = (
+	vendor: string,
+	orderNumber: string,
+	poNumber: string
+): { orderNumber: string; poNumber: string | null } =>
+	isMcMaster(vendor) && /[a-z]/i.test(orderNumber)
+		? { orderNumber: "", poNumber: poNumber || orderNumber }
+		: { orderNumber: withoutShipment(vendor, orderNumber), poNumber: poNumber || null };

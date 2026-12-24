@@ -45,7 +45,7 @@
 
 {#if draft.type !== "none"}
 	<div class="row g-3 mb-4">
-		<div class="col-sm-5">
+		<div class="col-sm-7">
 			<label class="form-label" for="{uid}-vendor">Vendor</label>
 			<input
 				id="{uid}-vendor"
@@ -56,7 +56,11 @@
 				bind:value={draft.vendor}
 			/>
 		</div>
-		<div class="col-sm-3">
+		<div class="col-sm-5">
+			<label class="form-label" for="{uid}-date">Order date</label>
+			<input id="{uid}-date" type="date" class="form-control" bind:value={draft.orderDate} />
+		</div>
+		<div class="col-sm-7">
 			<label class="form-label" for="{uid}-ref">Order number</label>
 			<input
 				id="{uid}-ref"
@@ -67,9 +71,16 @@
 				bind:value={draft.orderNumber}
 			/>
 		</div>
-		<div class="col-sm-4">
-			<label class="form-label" for="{uid}-date">Order date</label>
-			<input id="{uid}-date" type="date" class="form-control" bind:value={draft.orderDate} />
+		<div class="col-sm-5">
+			<label class="form-label" for="{uid}-po">PO number (optional)</label>
+			<input
+				id="{uid}-po"
+				type="text"
+				class="form-control"
+				maxlength="100"
+				autocomplete="off"
+				bind:value={draft.poNumber}
+			/>
 		</div>
 	</div>
 

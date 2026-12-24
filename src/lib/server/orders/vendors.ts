@@ -384,8 +384,10 @@ const compareReadings = (before: Reading[], after: Reading[]) => {
 		let at = before.findIndex(
 			(b, j) =>
 				!used.has(j) &&
-				next.orderNumber &&
-				compactKey(b.orderNumber) === compactKey(next.orderNumber)
+				// Read before purchase orders were told apart, it can have that as its number.
+				[next.orderNumber, next.poNumber ?? ""].some(
+					(n) => n && compactKey(b.orderNumber) === compactKey(n)
+				)
 		);
 		if (at < 0 && before[i] && !used.has(i) && !before[i].orderNumber) at = i;
 		if (at < 0 || before[at].type === "none") return;

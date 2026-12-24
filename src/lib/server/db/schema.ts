@@ -589,6 +589,8 @@ export const orders = sqliteTable(
 			.references(() => orderVendors.id),
 		orderNumber: text("order_number"),
 		orderKey: text("order_key"), // `<vendorKey>/<numberKey>`
+		/** The team's own number, which can come back later; never the only proof of an order. */
+		poNumber: text("po_number"),
 		orderDate: text("order_date"), // YYYY-MM-DD
 		status: text("status").notNull().default("Placed"), // Placed | Shipped | Delivered
 		arrivedBy: text("arrived_by"),
@@ -667,6 +669,8 @@ export const orderEmails = sqliteTable(
 		reason: text("reason").notNull().default(""),
 		result: text("result").notNull().default(""),
 		readings: text("readings", { mode: "json" }).$type<Reading[]>().notNull().default([]),
+		/** What the AI read, kept when a person corrects `readings`. */
+		aiReadings: text("ai_readings", { mode: "json" }).$type<Reading[]>(),
 		vendorId: text("vendor_id"),
 		attempts: integer("attempts").notNull().default(0),
 		claimedAt: integer("claimed_at", { mode: "timestamp_ms" }),

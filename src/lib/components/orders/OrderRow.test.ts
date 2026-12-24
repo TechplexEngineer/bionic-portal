@@ -20,6 +20,7 @@ const order: OrderView = {
 	group: "Not here yet",
 	summary: "20T gear + 1 more",
 	orderNumber: "S-1016",
+	poNumber: null,
 	totalCents: 18984,
 	parcels: [
 		{ label: "UPS …456784", url: "https://www.ups.com/track?tracknum=1Z", note: "In transit" },

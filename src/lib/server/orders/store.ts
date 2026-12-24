@@ -1,14 +1,17 @@
-import { asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import type { DbInstance } from "$lib/server/db";
 import { orderItems, orderParcels, orders, orderVendors } from "$lib/server/db/schema";
 import { compactKey, orderKey, vendorKey } from "$lib/orders/text";
 import type { Reading } from "$lib/orders/types";
 import { inChunks } from "./batch";
+import { firstEmailAt, isFarApart, orderDay } from "./orderDay";
 import { matchVendorByAddress } from "./vendorMatch";
 
 export type Vendor = typeof orderVendors.$inferSelect;
 export type OrderWithParts = typeof orders.$inferSelect & {
 	vendor: Vendor;
+	/** Its printed date, else the day of its first email. */
+	day: string | null;
 	items: (typeof orderItems.$inferSelect)[];
 	parcels: (typeof orderParcels.$inferSelect)[];
 };
@@ -107,7 +110,7 @@ export async function findOrCreateVendor(
 
 export async function loadOrder(db: DbInstance, id: string): Promise<OrderWithParts | null> {
 	const [row] = await db
-		.select({ order: orders, vendor: orderVendors })
+		.select({ order: orders, vendor: orderVendors, firstEmail: firstEmailAt })
 		.from(orders)
 		.innerJoin(orderVendors, eq(orders.vendorId, orderVendors.id))
 		.where(eq(orders.id, id))
@@ -123,7 +126,8 @@ export async function loadOrder(db: DbInstance, id: string): Promise<OrderWithPa
 		.from(orderParcels)
 		.where(eq(orderParcels.orderId, id))
 		.orderBy(asc(orderParcels.createdAt));
-	return { ...row.order, vendor: row.vendor, items, parcels };
+	const day = orderDay(row.order.orderDate, row.firstEmail);
+	return { ...row.order, vendor: row.vendor, day, items, parcels };
 }
 
 export async function findOrderByKey(db: DbInstance, key: string): Promise<OrderWithParts | null> {
@@ -135,8 +139,56 @@ export async function findOrderByKey(db: DbInstance, key: string): Promise<Order
 	return row ? loadOrder(db, row.id) : null;
 }
 
-/** The order a reading is about: by vendor and number, else by one of its tracking numbers. */
-export async function findOrder(db: DbInstance, reading: Reading): Promise<OrderWithParts | null> {
+/**
+ * The vendor's orders from around `emailDay` with the reading's purchase order. Customers use one again,
+ * so an order with another number of its own is left out.
+ */
+export async function ordersWithPo(
+	db: DbInstance,
+	reading: Reading,
+	emailDay: string
+): Promise<string[]> {
+	const po = compactKey(reading.poNumber ?? "");
+	const vendor = vendorOf(reading);
+	if (!po || !vendor) return [];
+	const number = compactKey(reading.orderNumber);
+	const rows = await db
+		.select({
+			id: orders.id,
+			orderNumber: orders.orderNumber,
+			poNumber: orders.poNumber,
+			orderDate: orders.orderDate,
+			firstEmail: firstEmailAt
+		})
+		.from(orders)
+		.innerJoin(orderVendors, eq(orders.vendorId, orderVendors.id))
+		.where(
+			and(
+				eq(orderVendors.nameKey, vendorNameKey(vendor)),
+				// Orders from before purchase orders were kept can have theirs as the order number.
+				or(isNotNull(orders.poNumber), eq(orders.orderKey, orderKey(vendor, po)!))
+			)
+		);
+	const day = reading.orderDate ?? emailDay;
+	return rows
+		.filter((o) => {
+			const own = compactKey(o.orderNumber ?? "");
+			if (own !== po && compactKey(o.poNumber ?? "") !== po) return false;
+			if (number && own && own !== number && own !== po) return false;
+			return !isFarApart(orderDay(o.orderDate, o.firstEmail), day);
+		})
+		.map((o) => o.id);
+}
+
+/**
+ * The order a reading is about: by vendor and number, else by purchase order when only one order fits,
+ * else by one of its tracking numbers. `emailDay` is the New York day the email arrived.
+ */
+export async function findOrder(
+	db: DbInstance,
+	reading: Reading,
+	emailDay: string
+): Promise<OrderWithParts | null> {
 	const number = compactKey(reading.orderNumber);
 	const vendor = vendorOf(reading);
 	if (number && vendor) {
@@ -151,6 +203,8 @@ export async function findOrder(db: DbInstance, reading: Reading): Promise<Order
 			.limit(2);
 		if (rows.length === 1) return loadOrder(db, rows[0].id);
 	}
+	const samePo = await ordersWithPo(db, reading, emailDay);
+	if (samePo.length === 1) return loadOrder(db, samePo[0]);
 
 	const keys = [...new Set(reading.parcels.map((p) => compactKey(p.trackingNumber)))].filter(
 		Boolean

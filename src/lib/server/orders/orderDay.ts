@@ -1,6 +1,6 @@
 import { and, gte, isNull, or, sql } from "drizzle-orm";
 import { orders } from "$lib/server/db/schema";
-import { localDate, startOfDay } from "$lib/orders/format";
+import { daysBetween, localDate, startOfDay } from "$lib/orders/format";
 
 /** When the first email linked to an order arrived, in milliseconds; null when none is. */
 export const firstEmailAt = sql<number | null>`(
@@ -33,3 +33,8 @@ export const trackedSince = (today: string): string => {
 	const [y, m, d] = today.split("-").map(Number);
 	return new Date(Date.UTC(y, m - 1, d - TRACKING_WINDOW_DAYS)).toISOString().slice(0, 10);
 };
+
+const SAME_ORDER_DAYS = 180;
+/** Too far apart to be one order. A number that comes back after this long is likely a new order's. */
+export const isFarApart = (a: string | null, b: string | null): boolean =>
+	a !== null && b !== null && Math.abs(daysBetween(a, b)) > SAME_ORDER_DAYS;

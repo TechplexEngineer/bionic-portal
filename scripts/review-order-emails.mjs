@@ -53,6 +53,7 @@ const texts = (o, keys) => keys.every((k) => text(o?.[k]));
 const validOrder = (o) =>
   ["order", "shipping"].includes(o?.kind) &&
   texts(o, ["vendor", "order_number", "order_date", "shipping", "tax", "discount", "total"]) &&
+  text(o.po_number ?? "") &&
   typeof o.delivered === "boolean" &&
   Array.isArray(o.items) &&
   o.items.every((i) =>

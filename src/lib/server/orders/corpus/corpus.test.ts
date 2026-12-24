@@ -155,6 +155,7 @@ describe.skipIf(!root)("real order emails", () => {
 				const sent = flat(buildMessages(input)[1].content);
 				const values = answer.orders.flatMap((o) => [
 					o.order_number,
+					o.po_number ?? "",
 					o.order_date,
 					o.shipping,
 					o.tax,

@@ -152,7 +152,7 @@ async function loadOwn(db: DbInstance, emailId: string): Promise<OrderWithParts[
 /** The orders these readings lead to; readings about the same order count as one. */
 async function findTargets(
 	db: DbInstance,
-	emailId: string,
+	email: Pick<Email, "id" | "receivedAt">,
 	readings: Reading[],
 	own: OrderWithParts[]
 ): Promise<Map<string, Target>> {
@@ -165,7 +165,7 @@ async function findTargets(
 			.sort((a, b) => a.n - b.n)[0]?.o ?? null;
 	for (const reading of readings) {
 		if (reading.type === "none") continue;
-		let order = await findOrder(db, reading);
+		let order = await findOrder(db, reading, localDate(email.receivedAt));
 		// Without a number on both sides, only this email's own link leads to the order.
 		order ??= closest(
 			reading,
@@ -185,7 +185,7 @@ async function findTargets(
 	// Correcting the number renames the email's order, unless other emails hold on to it.
 	for (const reading of newNumbers) {
 		const order = needsOrder(reading) ? null : closest(reading, () => true);
-		if (order && !(await emailsOf(db, order.id, emailId)).applied) {
+		if (order && !(await emailsOf(db, order.id, email.id)).applied) {
 			targets.set(order.id, { order, reading, parts: [reading] });
 		}
 	}
@@ -207,12 +207,12 @@ type Comparison = {
  */
 async function compareOrders(
 	db: DbInstance,
-	email: Pick<Email, "id" | "readings">,
+	email: Pick<Email, "id" | "readings" | "receivedAt">,
 	readings: Reading[]
 ): Promise<Comparison> {
 	const own = await loadOwn(db, email.id);
-	const before = await findTargets(db, email.id, email.readings, own);
-	const targets = await findTargets(db, email.id, readings, own);
+	const before = await findTargets(db, email, email.readings, own);
+	const targets = await findTargets(db, email, readings, own);
 	const conflicts: Conflict[] = [];
 	for (const { order, reading } of targets.values()) {
 		const shown = before.get(order.id);
@@ -333,7 +333,7 @@ export async function loadEmail(db: DbInstance, id: string) {
 		const vendors = await db.select().from(orderVendors);
 		const { doubt } = settleVendor(email.readings, senderVendor(email, vendors), vendors);
 		const notes = [
-			(doubt ?? (await findDoubt(db, email.readings)))?.reason,
+			(doubt ?? (await findDoubt(db, email.readings, localDate(email.receivedAt))))?.reason,
 			// Nothing here can tell whether the file was checked.
 			...[BODY_ONLY, WITHOUT_FILE].filter((note) => email.reason.includes(note))
 		];
@@ -536,7 +536,7 @@ export async function saveReview(
 		}
 		const own = await loadOwn(db, email.id);
 		for (const reading of readings.filter(needsOrder)) {
-			if (!(await findTargets(db, email.id, [reading], own)).size) {
+			if (!(await findTargets(db, email, [reading], own)).size) {
 				return refuse(400, "Enter the vendor and the order number this shipping update is for.");
 			}
 		}
@@ -568,7 +568,7 @@ const NOTHING_READ = refuse(400, "There is nothing to use yet. Enter the order b
 async function clearOthers(db: DbInstance, email: Email, others: Reading[]) {
 	const vendors = await db.select().from(orderVendors);
 	const { readings, doubt } = settleVendor(others, senderVendor(email, vendors), vendors);
-	return doubt || (await findDoubt(db, readings)) ? null : readings;
+	return doubt || (await findDoubt(db, readings, localDate(email.receivedAt))) ? null : readings;
 }
 
 /** `readings` with `others` replaced by `settled`, in the same order. */

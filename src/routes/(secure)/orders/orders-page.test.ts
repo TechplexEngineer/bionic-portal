@@ -33,6 +33,7 @@ const orders = FIXTURE_ORDERS.map((o, n): OrderView => {
 		group: delivered ? "Delivered" : "Not here yet",
 		summary: o.lines[0].name,
 		orderNumber: o.orderNumber,
+		poNumber: null,
 		totalCents: 100,
 		parcels: [],
 		note: "",

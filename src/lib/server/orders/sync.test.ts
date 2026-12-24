@@ -554,6 +554,11 @@ describe("processEmail", () => {
 		expect(email).toMatchObject({ status: "Read", claimedAt: null, version: 2, attempts: 1 });
 		expect(email.result).toBe("New order S-1: 1 item, $20.00");
 		expect(email.readings[0].orderNumber).toBe("S-1");
+		expect(email.aiReadings).toEqual(email.readings);
+		const corrected = [{ ...email.readings[0], orderNumber: "S-9" }];
+		await saveReview(db, { emailId: id, version: 2, admin: "Sam", readings: corrected });
+		expect((await reload(id)).readings[0].orderNumber).toBe("S-9");
+		expect((await reload(id)).aiReadings).toEqual(email.readings);
 		expect(email.vendorId).toBe((await orders())[0].vendorId);
 		expect(await processEmail(deps, id)).toBeNull();
 	});

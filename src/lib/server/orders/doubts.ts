@@ -1,10 +1,19 @@
 import type { DbInstance } from "$lib/server/db";
 import { changedKinds, compareReading, type OrderSnapshot } from "$lib/orders/compare";
-import { formatCents } from "$lib/orders/format";
+import { formatCents, shortDate } from "$lib/orders/format";
 import { isSameVendor, listed, orderKey } from "$lib/orders/text";
 import { checkTotal } from "$lib/orders/totals";
 import type { Reading } from "$lib/orders/types";
-import { findOrder, UNKNOWN_VENDOR, vendorNameKey, vendorOf, type Vendor } from "./store";
+import { isFarApart } from "./orderDay";
+import {
+	findOrder,
+	ordersWithPo,
+	UNKNOWN_VENDOR,
+	vendorNameKey,
+	vendorOf,
+	type OrderWithParts,
+	type Vendor
+} from "./store";
 import { cleanNumber, hasNumber, orderName } from "./wording";
 
 export type Doubt = {
@@ -34,7 +43,7 @@ function readingDoubt(reading: Reading): Doubt | null {
 	if (isOrder && !vendorOf(reading)) {
 		return review("The app couldn’t tell which vendor this is from.", "No vendor found");
 	}
-	if (isOrder && !hasNumber(reading.orderNumber)) {
+	if (isOrder && !hasNumber(reading.orderNumber) && !hasNumber(reading.poNumber ?? null)) {
 		return review(
 			"This email has no order number. Check it, then save it as its own order.",
 			"No order number found"
@@ -109,15 +118,47 @@ export function disagreement(known: OrderSnapshot, reading: Reading, vendor: str
 	);
 }
 
+/** Held when an email comes so long before or after the order that its number was likely used again. */
+export function reusedNumber(
+	order: OrderWithParts,
+	reading: Reading,
+	emailDay: string
+): Doubt | null {
+	const day = reading.orderDate ?? emailDay;
+	if (!isFarApart(order.day, day)) return null;
+	const number = cleanNumber(order.orderNumber ?? "");
+	const full = (date: string) => shortDate(date, "0000-01-01");
+	return review(
+		`This email is from ${full(day)}, but ${number ? `order ${number}` : "the order it matches"} is from ${full(order.day!)}. If it is about a newer order, change the order number before you save.`,
+		`${orderName(number, order.vendor.name)}: too long ago to be sure`
+	);
+}
+
 /** Why an admin should look before these readings are used, or null when they can be applied. */
-export async function findDoubt(db: DbInstance, readings: Reading[]): Promise<Doubt | null> {
+export async function findDoubt(
+	db: DbInstance,
+	readings: Reading[],
+	emailDay: string
+): Promise<Doubt | null> {
 	const earlier: Reading[] = [];
 	for (const reading of readings) {
 		if (reading.type === "none") continue;
 		const unclear = readingDoubt(reading);
 		if (unclear) return unclear;
 
-		const order = await findOrder(db, reading);
+		const order = await findOrder(db, reading, emailDay);
+		if (
+			!order &&
+			!hasNumber(reading.orderNumber) &&
+			(await ordersWithPo(db, reading, emailDay)).length > 1
+		) {
+			return review(
+				`Several orders have purchase order ${reading.poNumber}. Enter the order number this email is for.`,
+				"More than one matching order"
+			);
+		}
+		const reused = order && reusedNumber(order, reading, emailDay);
+		if (reused) return reused;
 		if (!order && needsOrder(reading)) return NO_ORDER;
 		const badItems = itemDoubt(reading);
 		if (badItems) return badItems;

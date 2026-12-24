@@ -30,6 +30,7 @@ export const READING_SCHEMA = {
 					kind: { type: "string", enum: ["order", "shipping"] },
 					vendor: text,
 					order_number: text,
+					po_number: text,
 					order_date: text,
 					items: {
 						type: "array",
@@ -66,6 +67,7 @@ export const READING_SCHEMA = {
 					"kind",
 					"vendor",
 					"order_number",
+					"po_number",
 					"order_date",
 					"items",
 					"shipping",
@@ -97,8 +99,9 @@ Some emails are forwarded. Read the original vendor message inside it, not the f
 ONE ENTRY PER ORDER NUMBER
 - Give each order number exactly one entry. An email may hold several orders (Amazon often does); return one entry for each. If the email gives one order number twice, merge it into one entry.
 - A shipping email that only has a tracking number and an order number is one entry of kind "shipping" with no items.
-- McMaster-Carr: order_number is the Purchase Order (a date and a name, like 0127JSMITH), never the McMaster-Carr number or the invoice number. Some of its emails show it only in an attachment or an attachment's file name.
-- AutomationDirect: order_number is the PO number (like CCREF12345678), never the web reference or the number labelled "Order Number".
+- po_number: the purchase order number the customer gave, as printed, when it is shown besides or instead of the vendor's own order number. Otherwise leave it blank.
+- McMaster-Carr: order_number is the McMaster-Carr Number (like 7146841, without a shipment ending such as -01), never the invoice or account number. po_number is the Purchase Order (a date and a name, like 0127JSMITH). Some emails show these only in an attachment or an attachment's file name. If only the Purchase Order is shown, as on receipts, leave order_number blank.
+- AutomationDirect: order_number is the PO number (like CCREF12345678), never the web reference or the number labelled "Order Number". Leave po_number blank.
 - List every tracking number in parcels, with its carrier (UPS, FedEx, USPS, DHL, Amazon...). One order can have several parcels. Do not invent a carrier; leave it blank if the email does not say.
 - Set delivered to true only when the email says the package has been delivered.
 
