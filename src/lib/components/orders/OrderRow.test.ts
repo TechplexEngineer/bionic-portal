@@ -65,6 +65,20 @@ describe("OrderRow", () => {
 		expect(ontoggle).toHaveBeenCalledOnce();
 	});
 
+	it("shows the order number below the vendor while closed", () => {
+		show({ open: false });
+		expect(screen.getByText("West Coast Products").nextElementSibling).toHaveTextContent(
+			/^Order S-1016$/
+		);
+	});
+
+	it("leaves the order number out when there is none", () => {
+		show({ open: false }, { orderNumber: null });
+		expect(screen.getByText("West Coast Products").nextElementSibling).toHaveTextContent(
+			/^20T gear \+ 1 more$/
+		);
+	});
+
 	it("shows the items, every parcel and the emails when open", () => {
 		show();
 		expect(toggle()).toHaveAttribute("aria-expanded", "true");

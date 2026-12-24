@@ -53,6 +53,9 @@
 				>
 				<span>
 					<span class="d-block fw-semibold">{order.vendor}</span>
+					{#if order.orderNumber}
+						<span class="d-block small text-body-secondary">Order {order.orderNumber}</span>
+					{/if}
 					<span class="d-block text-body-secondary">{order.summary}</span>
 				</span>
 			</button>
