@@ -6,7 +6,10 @@ import { canWriteAdmin } from "$lib/server/adminAccess";
 import type { Actions, PageServerLoad } from "./$types";
 
 export const load = (async ({ locals }) => {
-	const users = await locals.db.query.user.findMany();
+	// Everything returned here reaches the browser, so name the columns: never the password hash.
+	const users = await locals.db.query.user.findMany({
+		columns: { id: true, username: true, role: true, canEmailParents: true }
+	});
 	return {
 		users,
 		canChangeEmailAccess: canWriteAdmin(locals.user),

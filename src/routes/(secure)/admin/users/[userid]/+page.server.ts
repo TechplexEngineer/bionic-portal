@@ -5,7 +5,9 @@ import { ROLES } from "$lib/roles";
 import type { Actions, PageServerLoad } from "./$types";
 
 export const load = (async ({ locals, params }) => {
+	// Everything returned here reaches the browser, so name the columns: never the password hash.
 	const currentUser = await locals.db.query.user.findFirst({
+		columns: { id: true, username: true, role: true },
 		where: (user, { eq }) => eq(user.id, params.userid)
 	});
 
