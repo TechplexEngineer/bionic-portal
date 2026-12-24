@@ -142,6 +142,27 @@ describe("the list", () => {
 	});
 });
 
+describe("one vendor's emails", () => {
+	it("lists only that vendor's, for everyone who may see orders", async () => {
+		await db
+			.insert(table.orderVendors)
+			.values({ id: "am", name: "AndyMark", nameKey: "andymark", createdAt: AT });
+		await db
+			.update(table.orderEmails)
+			.set({ vendorId: "am" })
+			.where(eq(table.orderEmails.id, "e2"));
+		const get = (query: string) =>
+			loadList(event("user", { path: `/orders/emails${query}` })) as Promise<object>;
+		expect(await get("?vendor=am")).toMatchObject({
+			vendor: { id: "am", name: "AndyMark" },
+			toReview: [],
+			done: [{ id: "e2" }]
+		});
+		expect(await get("")).toMatchObject({ vendor: null, toReview: [{ id: "e1" }] });
+		await expect(get("?vendor=gone")).rejects.toMatchObject({ status: 404 });
+	});
+});
+
 describe("one email", () => {
 	it("gives others the email without Gmail links, and says who will look", async () => {
 		const admin = (await load(event("admin"))) as { email: object };

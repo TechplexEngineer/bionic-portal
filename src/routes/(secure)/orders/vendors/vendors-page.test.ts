@@ -61,6 +61,14 @@ describe("vendors page", () => {
 		expect(screen.queryByLabelText("Instructions for reading these emails")).toBeNull();
 	});
 
+	it.each([true, false])("links to all the vendor's emails (admin: %s)", (isAdmin) => {
+		show(isAdmin);
+		expect(screen.getByRole("link", { name: "See all emails" })).toHaveAttribute(
+			"href",
+			"/orders/emails?vendor=w"
+		);
+	});
+
 	it("shows admins the form, the waiting badge and states", () => {
 		show(true, "a");
 		expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();

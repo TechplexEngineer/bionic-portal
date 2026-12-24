@@ -12,10 +12,15 @@
 			{ title: "Done", emails: data.done }
 		].filter((g) => g.emails.length)
 	);
+	const olderHref = $derived(
+		"/orders/emails?older=1" + (data.vendor ? `&vendor=${encodeURIComponent(data.vendor.id)}` : "")
+	);
 	const connection = $derived(data.gmail?.connection);
 </script>
 
-<svelte:head><title>Order emails</title></svelte:head>
+<svelte:head
+	><title>{data.vendor ? `Emails with ${data.vendor.name}` : "Order emails"}</title></svelte:head
+>
 
 <main class="container-lg py-4">
 	{#if data.notice}
@@ -34,6 +39,13 @@
 			>
 			<a class="btn btn-primary" href="/oauth/gmail" data-sveltekit-reload>Connect Gmail</a>
 		</div>
+	{/if}
+
+	{#if data.vendor}
+		<a class="btn btn-link px-0 mb-2" href="/orders/vendors?id={encodeURIComponent(data.vendor.id)}"
+			>Back to {data.vendor.name}</a
+		>
+		<h1 class="brand-type h3 mb-4">Emails with {data.vendor.name}</h1>
 	{/if}
 
 	{#each groups as group (group.title)}
@@ -65,12 +77,13 @@
 			</div>
 		</section>
 	{:else}
-		<p class="text-body-secondary">No order emails yet.</p>
+		<p class="text-body-secondary">
+			{data.vendor ? `No emails with ${data.vendor.name} yet.` : "No order emails yet."}
+		</p>
 	{/each}
 
 	{#if data.hasOlder}
-		<a class="btn btn-outline-primary" href="/orders/emails?older=1" data-sveltekit-noscroll
-			>Show older emails</a
+		<a class="btn btn-outline-primary" href={olderHref} data-sveltekit-noscroll>Show older emails</a
 		>
 	{/if}
 	{#if connection && !connection.needsReconnect}

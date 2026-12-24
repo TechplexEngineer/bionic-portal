@@ -72,6 +72,20 @@ const waitingWithoutVendor = (db: DbInstance) =>
 		.from(orderEmails)
 		.where(and(isNull(orderEmails.vendorId), isWaiting));
 
+/** Picks a vendor's emails, also those not stored under it that its sender or reading gives away. */
+export async function emailsOfVendor(db: DbInstance, vendorId: string) {
+	const [vendors, unassigned] = await Promise.all([
+		db.select().from(orderVendors),
+		db.select(matchColumns).from(orderEmails).where(isNull(orderEmails.vendorId))
+	]);
+	const found = unassigned.filter((e) => vendorIdOf(e, vendors) === vendorId).map((e) => e.id);
+	// One JSON parameter: D1 allows only 100 in a query.
+	return or(
+		eq(orderEmails.vendorId, vendorId),
+		sql`${orderEmails.id} in (select value from json_each(${JSON.stringify(found)}))`
+	);
+}
+
 export async function loadVendors(db: DbInstance): Promise<VendorRow[]> {
 	const [vendors, counts, unassigned, ordered] = await Promise.all([
 		db
