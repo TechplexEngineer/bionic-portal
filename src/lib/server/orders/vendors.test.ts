@@ -224,7 +224,7 @@ describe("tryInstructions", () => {
 				return text.includes("Mail e1")
 					? answer({
 							items: [{ name: "Bearing", quantity: "2", unit_price: "$10.00" }],
-							total: "$10.00"
+							total: "$15.00"
 						})
 					: answer({
 							order_number: "S-1",
@@ -248,7 +248,8 @@ describe("tryInstructions", () => {
 		expect(e1).toMatchObject({ state: "changed", day: "Dec 18" });
 		expect(e1.changes).toEqual([
 			{ field: "Quantity of Bearing", before: "1", after: "2" },
-			{ field: "Total check", before: "Adds up to $10.00", after: "Off by $10.00" }
+			{ field: "Receipt total", before: "$10.00", after: "$15.00" },
+			{ field: "Total check", before: "Adds up to $10.00", after: "Off by $5.00" }
 		]);
 		expect(out.find((r) => r.emailId === "e2")).toMatchObject({ state: "same", changes: [] });
 	});

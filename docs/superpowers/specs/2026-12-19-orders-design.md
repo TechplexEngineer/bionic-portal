@@ -32,6 +32,7 @@ order, follows the parcels, and lets the team request parts.
 - An admin can close any order that is not Delivered with "Mark as arrived", tracked or not. That overrides
   its parcels: later emails and carrier updates don't change the status.
   "Undo arrival" takes the mark back, and the order gets the status its parcels and emails give it then.
+- "Mark old orders as arrived" does the same for every open order from before a chosen day.
 - The page lists the last 12 months, with "Show older orders". Search always covers everything.
 
 ## Reading email
@@ -46,6 +47,11 @@ order, follows the parcels, and lets the team request parts.
 - An email is held for review, and changes nothing until an admin saves, when: the total check fails
   (items − discount + shipping + tax ≠ receipt total), vendor or order number is missing, the AI marked something
   unclear, it disagrees with the stored order, or a shipping update matches no order.
+- What the email leaves open is settled only when the order then adds up to the receipt total to the cent: a
+  price that covers the whole line, or a missing quantity, which is then one. A quantity that is also in the
+  product's name stays marked.
+- A shipping update's date is often the day it shipped, so it never sets or questions the order date unless an
+  admin types it.
 - "Couldn’t read" = no text to read, or the AI's answer was unusable twice. Temporary failures (quota,
   network) are retried on later syncs instead, up to 5 times.
 - Applying an email only fills blanks. A value already on the order is never replaced without an admin choosing.

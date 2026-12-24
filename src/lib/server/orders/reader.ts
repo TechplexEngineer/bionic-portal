@@ -1,6 +1,6 @@
 import { z } from "zod/v4";
 import { parseMoney } from "$lib/orders/format";
-import { packSizes, vendorNumbers } from "$lib/orders/text";
+import { leadingCount, packSizes, vendorNumbers } from "$lib/orders/text";
 import { checkTotal } from "$lib/orders/totals";
 import type { Reading, ReadingItem } from "$lib/orders/types";
 import { buildMessages, READING_SCHEMA, type PromptInput } from "./prompt";
@@ -124,7 +124,8 @@ const toDate = (s: string): string | null => {
 const toQty = (s: string): number | null => {
 	const t = s
 		.trim()
-		.replace(/^x\s*/i, "")
+		.replace(/^(?:qty|quantity)\b\.?\s*:?\s*/i, "")
+		.replace(/^x\s*|\s*x$/i, "")
 		.replace(/\s*(ea|each|pcs?|pieces?|units?)\.?$/i, "")
 		.replace(/,/g, "")
 		.replace(/\.0+$/, "");
@@ -153,14 +154,75 @@ const toDiscount = (s: string): number | null => {
 const MAYBE_PACK =
 	"The quantity may be the number of pieces in the pack. Check it against the email.";
 
+const MAYBE_NAME =
+	"The quantity may be a number from the product’s name. Check it against the email.";
+const OTHER_COUNT =
+	"The name starts with a different count than the quantity. Check it against the email.";
+
+/** An item with its prices as printed, to settle what they mean once the whole order is read. */
+type Line = {
+	item: ReadingItem;
+	printedCents: number | null;
+	lineCents: number | null;
+	/** The email printed no quantity, rather than one that can't be read. */
+	noQty: boolean;
+};
+
+/**
+ * Settles what the email leaves open, but only when the order then adds up to its printed total to
+ * the cent. Returns the lines whose price was the whole line's, as their quantity proves nothing.
+ */
+const settleByTotal = (reading: Reading, lines: Line[]): Line[] => {
+	/** Uses these changes when the order adds up with them. */
+	const fits = (changes: { line: Line; qty: number; unitCents: number }[]): boolean => {
+		if (!changes.length || !reading.totalCents) return false;
+		const items = reading.items.map((item) => {
+			const change = changes.find((c) => c.line.item === item);
+			return change ? { ...item, qty: change.qty, unitCents: change.unitCents } : item;
+		});
+		if (items.some((i) => i.unitCents === null)) return false;
+		if (!checkTotal({ ...reading, items }).matches) return false;
+		for (const { line, qty, unitCents } of changes) Object.assign(line.item, { qty, unitCents });
+		return true;
+	};
+
+	// Without a printed quantity it is one, unless that would leave the total unexplained.
+	const single = lines.filter((l) => l.noQty);
+	const priced = single.flatMap((line) => {
+		const unitCents = line.printedCents ?? line.lineCents;
+		return unitCents ? [{ line, qty: 1, unitCents }] : [];
+	});
+	if (priced.length === single.length) fits(priced);
+
+	if (reading.totalCents === null || checkTotal(reading).matches) return [];
+	const several = lines.flatMap((line) => {
+		const { printedCents, lineCents, item } = line;
+		const only = printedCents ?? lineCents;
+		const isOne = printedCents === null || lineCents === null || printedCents === lineCents;
+		return only && isOne && item.qty !== null && item.qty > 1
+			? [{ line, qty: item.qty, unitCents: only }]
+			: [];
+	});
+	const whole = several.map((c) => ({
+		...c,
+		unitCents: Number((c.unitCents / c.qty).toFixed(4))
+	}));
+	if (fits(whole)) return whole.map((c) => c.line);
+	fits(several);
+	return [];
+};
+
 const toReadings = (answer: z.infer<typeof answerSchema>, from: string): Reading[] => {
 	const readings: Reading[] = [];
 	for (const o of answer.orders) {
 		const items: ReadingItem[] = [];
-		/** Items whose quantity is also their pack size, without a printed line total that proves it. */
-		const maybePacks: { item: ReadingItem; hasPrice: boolean }[] = [];
+		const lines: Line[] = [];
 		for (const i of o.items) {
-			const qty = toQty(i.quantity);
+			const printedQty = toQty(i.quantity);
+			const noQty = !i.quantity.trim();
+			const count = leadingCount(i.name);
+			const isCounted = count !== null && (noQty || count.qty === printedQty);
+			const qty = isCounted ? count.qty : printedQty;
 			const printedCents = money(i.unit_price.replace(/\s*\/?\s*(ea|each)\.?\s*$/i, ""));
 			const lineCents = money(i.line_total);
 			let unitCents = printedCents;
@@ -168,21 +230,15 @@ const toReadings = (answer: z.infer<typeof answerSchema>, from: string): Reading
 				unitCents = Number((lineCents / qty).toFixed(4));
 			}
 			const item = {
-				name: i.name.trim().slice(0, 300),
+				name: (isCounted ? count.name : i.name.trim()).slice(0, 300),
 				sku: i.sku.trim().slice(0, 100),
 				qty,
 				unitCents,
-				flag: i.unclear.trim()
+				flag: i.unclear.trim() || (count && !isCounted ? OTHER_COUNT : "")
 			};
 			if (!item.name && !item.sku) continue;
 			items.push(item);
-			const isProven =
-				printedCents !== null &&
-				lineCents !== null &&
-				Math.round(printedCents * qty!) === lineCents;
-			if (qty !== null && packSizes(item.name).includes(qty) && !isProven) {
-				maybePacks.push({ item, hasPrice: printedCents !== null });
-			}
+			lines.push({ item, printedCents, lineCents, noQty: noQty && !isCounted });
 		}
 		const parcels = o.parcels
 			.map((p) => ({
@@ -207,10 +263,20 @@ const toReadings = (answer: z.infer<typeof answerSchema>, from: string): Reading
 			parcels,
 			delivered: o.delivered
 		};
-		// A price worked out from the line total adds up with any quantity, so it proves nothing.
+		const wholeLines = settleByTotal(reading, lines);
 		const addsUp = checkTotal(reading).matches;
-		for (const { item, hasPrice } of maybePacks) {
-			if (!(hasPrice && addsUp)) item.flag ||= MAYBE_PACK;
+		for (const line of lines) {
+			const { item, printedCents, lineCents } = line;
+			if (item.qty === null) continue;
+			const isWhole = wholeLines.includes(line);
+			// A price worked out from the line total adds up with any quantity, so it proves nothing.
+			const isProven =
+				!isWhole &&
+				printedCents !== null &&
+				(addsUp || (lineCents !== null && Math.round(printedCents * item.qty) === lineCents));
+			if (isProven) continue;
+			if (packSizes(item.name).includes(item.qty)) item.flag ||= MAYBE_PACK;
+			else if (isWhole && new RegExp(`\\b${item.qty}\\b`).test(item.name)) item.flag ||= MAYBE_NAME;
 		}
 		const empty =
 			!reading.orderNumber &&

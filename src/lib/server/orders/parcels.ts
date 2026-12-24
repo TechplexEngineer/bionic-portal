@@ -185,7 +185,7 @@ function rebuild(
 			if (value !== order[field]) changes[field] = value;
 		}
 		if (receipts.length) {
-			const date = [...orders, ...readings].find((r) => r.orderDate)?.orderDate ?? null;
+			const date = orders.find((r) => r.orderDate)?.orderDate ?? null;
 			if (date !== order.orderDate) changes.orderDate = date;
 		}
 		const [first, ...others] = receipts.filter((r) => filledItems(r).length);

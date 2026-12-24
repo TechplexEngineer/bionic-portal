@@ -101,21 +101,22 @@ ONE ENTRY PER ORDER NUMBER
 - A shipping email that only has a tracking number and an order number is one entry of kind "shipping" with no items.
 - po_number: the purchase order number the customer gave, as printed, when it is shown besides or instead of the vendor's own order number. Otherwise leave it blank.
 - McMaster-Carr: order_number is the McMaster-Carr Number (like 7146841, without a shipment ending such as -01), never the invoice or account number. po_number is the Purchase Order (a date and a name, like 0127JSMITH). Some emails show these only in an attachment or an attachment's file name. If only the Purchase Order is shown, as on receipts, leave order_number blank.
+- Keep letters that are part of an order number, like TTB in TTB12345.
 - AutomationDirect: order_number is the PO number (like CCREF12345678), never the web reference or the number labelled "Order Number". Leave po_number blank.
 - List every tracking number in parcels, with its carrier (UPS, FedEx, USPS, DHL, Amazon...). One order can have several parcels. Do not invent a carrier; leave it blank if the email does not say.
 - Set delivered to true only when the email says the package has been delivered.
 
 ITEMS
 - name: the product name as printed. sku: the vendor's part or model number as printed.
-- quantity: the number of units ordered, as a whole number. It is not the number of pieces inside a pack. "Pack of 10, qty 2" means quantity 2. If only the pack size is shown, leave quantity blank and explain it in unclear.
-- unit_price: the price of one unit after any discount on that line, exactly as printed with its currency mark (for example "$12.50" or "$0.1234"). If the email prints only a line total, leave unit_price blank. Never divide or multiply yourself.
+- quantity: the number of units ordered, as a whole number. It is not the number of pieces inside a pack. "Pack of 10, qty 2" means quantity 2. Numbers in a product name ("2 Stage Kit", "4 Pack") are not quantities, but a count printed before the name is: "2 x Cable Chain, 4 Pack" means quantity 2, name "Cable Chain, 4 Pack". If no quantity is printed, leave it blank; that alone is not a reason to fill in unclear.
+- unit_price: the price of one unit after any discount on that line, exactly as printed with its currency mark (for example "$12.50" or "$0.1234"). If the email prints only one price per line and it covers all units of that line (these prices add up to the subtotal), it is the line_total: leave unit_price blank. Never divide or multiply yourself.
 - line_total: the amount printed for the whole line (after any line discount), exactly as printed. Leave it blank when the line has no total.
 - unclear: a short sentence about what you are not sure of for that item (for example "price may be for a pack of 5" or "quantity cut off"). Leave it blank when you are sure.
 - Do not list shipping, tax, discounts, gift wrap or "subtotal" lines as items.
 
 MONEY AND DATES
 - Copy money exactly as printed: "$1,234.50", "12.5", "-$3.00". Do not convert, round, add or subtract. shipping, tax, discount and total are the order-level amounts shown on the email. discount is the order-level discount or coupon. If there are several, write each amount with "; " between them, like "-$5.00; -$2.50".
-- Copy order_date exactly as printed (for example "Dec 17, 2026" or "12/17/2026"). It is the date the order was placed, not the ship date or today's date.
+- Copy order_date exactly as printed (for example "Dec 17, 2026" or "12/17/2026"). It is the date the order was placed, never a ship date, delivery date or today's date. If the email does not say which date it is, leave it blank.
 
 NEVER GUESS
 If a value is not clearly in the email, leave it as an empty string. A blank is always better than a guess. Do not copy a value from a different order or from an earlier part of a thread.`;

@@ -3,7 +3,7 @@ import { and, eq, ne, sql } from "drizzle-orm";
 import { today as newYorkToday } from "$lib/orders/format";
 import { orders } from "$lib/server/db/schema";
 import { displayName, requireOrdersAdmin, requireOrdersUser } from "$lib/server/orders/access";
-import { undoArrived } from "$lib/server/orders/arrival";
+import { markArrivedBefore, openOrderDays, undoArrived } from "$lib/server/orders/arrival";
 import { refreshParcels } from "$lib/server/orders/easypost";
 import { loadOrderList, loadParts } from "$lib/server/orders/queries";
 import { syncOrders } from "$lib/server/orders/sync";
@@ -14,12 +14,14 @@ export const load = (async ({ locals, url }) => {
 	const today = newYorkToday();
 	const older = url.searchParams.get("older") === "1";
 	const open = url.searchParams.get("open");
-	const viewer = { isAdmin: user.role === "admin", name: await displayName(locals.db, user) };
-	const [list, parts] = await Promise.all([
+	const isAdmin = user.role === "admin";
+	const viewer = { isAdmin, name: await displayName(locals.db, user) };
+	const [list, parts, openDays] = await Promise.all([
 		loadOrderList(locals.db, { older, open, today, viewer }),
-		loadParts(locals.db)
+		loadParts(locals.db),
+		isAdmin ? openOrderDays(locals.db) : []
 	]);
-	return { ...list, parts, older, open, today };
+	return { ...list, parts, openDays, older, open, today };
 }) satisfies PageServerLoad;
 
 export const actions = {
@@ -50,6 +52,16 @@ export const actions = {
 			});
 		}
 		return { orderId };
+	},
+	arrivedBefore: async ({ locals, request }) => {
+		const admin = requireOrdersAdmin(locals);
+		const before = String((await request.formData()).get("before") ?? "");
+		// Later than today would include orders that were only just placed.
+		if (!/^\d{4}-\d\d-\d\d$/.test(before) || before > newYorkToday()) {
+			return fail(400, { bulk: "Choose a date that is not after today." });
+		}
+		const count = await markArrivedBefore(locals.db, before, await displayName(locals.db, admin));
+		return { bulk: `Marked ${count} ${count === 1 ? "order" : "orders"} as arrived.` };
 	},
 	undoArrived: async ({ locals, request }) => {
 		requireOrdersAdmin(locals);
