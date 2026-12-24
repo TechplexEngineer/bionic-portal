@@ -20,4 +20,16 @@ describe("dashboard role routing", () => {
 			});
 		}
 	);
+
+	it("sends signed-out visitors to the login page", async () => {
+		const event = {
+			locals: { user: null, db: {} },
+			url: new URL("https://portal.example/dashboard")
+		} as unknown as Parameters<typeof load>[0];
+
+		await expect(load(event)).rejects.toMatchObject({
+			status: 302,
+			location: "/login?next=%2Fdashboard"
+		});
+	});
 });

@@ -3,14 +3,18 @@ import { redirect } from "@sveltejs/kit";
 import type { FormDefinition } from "@team4909/bionic-sign";
 import { eq, inArray } from "drizzle-orm";
 import * as table from "$lib/server/db/schema";
+import { getLoginUrl } from "$lib/server/authRedirect";
 import { getAgeOnDate, getFormStatus } from "$lib/server/formWorkflow";
 import { getProfileCompleteness } from "$lib/server/profileCompleteness";
 import type { Role } from "$lib/roles";
 import { getStandaloneAssignmentStatus } from "./standaloneFormStatus";
 import { requiresPayment } from "$lib/eventPricing";
 
-export const load: PageServerLoad = async ({ locals }) => {
-	const user = locals.user!;
+export const load: PageServerLoad = async ({ locals, url }) => {
+	// The layout checks this too, but it runs at the same time as this load.
+	if (!locals.user) return redirect(302, getLoginUrl(url));
+
+	const user = locals.user;
 	const db = locals.db;
 	const role = user.role;
 
