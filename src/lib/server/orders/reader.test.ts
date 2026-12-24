@@ -355,6 +355,10 @@ describe("request shapes and new rules", () => {
 			"x2",
 			"2 pcs",
 			"2 units",
+			"2 x",
+			"2x",
+			"Qty: 2",
+			"QTY 2",
 			"1,000",
 			"2.5",
 			"0",
@@ -371,7 +375,23 @@ describe("request shapes and new rules", () => {
 			}
 		});
 		const [r] = ok(await readEmail(ai, email));
-		expect(r.items.map((i) => i.qty)).toEqual([2, 2, 2, 2, 2, 2, 1000, null, null, null, null]);
+		expect(r.items.map((i) => i.qty)).toEqual([
+			2,
+			2,
+			2,
+			2,
+			2,
+			2,
+			2,
+			2,
+			2,
+			2,
+			1000,
+			null,
+			null,
+			null,
+			null
+		]);
 	});
 
 	it("derives the unit price from a line total", async () => {
@@ -455,5 +475,103 @@ describe("a quantity that is also the pack size", () => {
 		expect((await read(line, "")).flag).toBe("");
 		expect((await read({ ...line, line_total: "" }, "$240.00")).flag).toBe("");
 		expect((await read({ name, quantity: "1", line_total: "$12.00" }, "$12.00")).flag).toBe("");
+	});
+});
+
+describe("what the receipt total proves", () => {
+	const read = async (items: Record<string, string>[], over: Record<string, unknown> = {}) => {
+		const lines = items.map((i) => ({
+			sku: "",
+			quantity: "",
+			unit_price: "",
+			line_total: "",
+			unclear: "",
+			...i
+		}));
+		const { ai } = fake({ response: { orders: [order({ items: lines, shipping: "", ...over })] } });
+		return ok(await readEmail(ai, email))[0];
+	};
+	const kits = [
+		{ name: "Steering pinion kit", quantity: "2", unit_price: "$26.00" },
+		{ name: "Screw kit", quantity: "2", unit_price: "$40.00" },
+		{ name: "Bearing kit", quantity: "2", unit_price: "$70.00" },
+		{ name: "Billet wheels", quantity: "8", unit_price: "$704.00" }
+	];
+	const paid = { discount: "-$25.00", shipping: "$30.04", total: "$845.04" };
+
+	it("turns line totals read as prices into the price of one", async () => {
+		for (const items of [kits, kits.map((k) => ({ ...k, line_total: k.unit_price }))]) {
+			const r = await read(items, paid);
+			expect(r.items.map((i) => i.unitCents)).toEqual([1300, 2000, 3500, 8800]);
+			expect(r.items.every((i) => !i.flag)).toBe(true);
+		}
+	});
+
+	it("turns a price read as the line total back", async () => {
+		const r = await read([{ name: "Motor", quantity: "2", line_total: "$27.00" }], {
+			total: "$54.00"
+		});
+		expect(r.items[0]).toMatchObject({ qty: 2, unitCents: 2700, flag: "" });
+	});
+
+	it("leaves prices alone when the total proves nothing", async () => {
+		for (const total of ["", "$99.00"]) {
+			const r = await read([kits[0]], { total });
+			expect(r.items[0].unitCents).toBe(2600);
+		}
+	});
+
+	it("marks a quantity that may come from the name", async () => {
+		const read1 = async (name: string, quantity: string) =>
+			(await read([{ name, quantity, unit_price: "$50.00" }], { total: "$50.00" })).items[0].flag;
+		expect(await read1("2 Stage Kit", "2")).toContain("name");
+		expect(await read1("20-Pack Bearings", "20")).toContain("pack");
+		expect(await read1("Stage Kit", "2")).toBe("");
+	});
+
+	it("takes a missing quantity as one only when the total agrees", async () => {
+		const bit = { name: "Cobalt Drill Bit (Pack of 12)", line_total: "$30.00" };
+		expect((await read([bit], { total: "$30.00" })).items[0]).toMatchObject({
+			qty: 1,
+			unitCents: 3000,
+			flag: ""
+		});
+		for (const total of ["$60.00", ""]) {
+			expect((await read([bit], { total })).items[0].qty).toBeNull();
+		}
+		const free = { name: "Sticker", unit_price: "Free" };
+		expect((await read([bit, free], { total: "$30.00" })).items[1].qty).toBeNull();
+		const unreadable = { ...bit, quantity: "2.5" };
+		expect((await read([unreadable], { total: "$30.00" })).items[0].qty).toBeNull();
+	});
+});
+
+describe("a count printed before the name", () => {
+	const read = async (name: string, quantity: string) => {
+		const item = { name, sku: "", quantity, unit_price: "$5.00", line_total: "", unclear: "" };
+		const { ai } = fake({ response: { orders: [order({ items: [item], total: "" })] } });
+		return ok(await readEmail(ai, email))[0].items[0];
+	};
+
+	it("is the quantity and not part of the name", async () => {
+		for (const quantity of ["", "2"]) {
+			expect(await read("2 x QWORK Cable Chain, 4 Pack", quantity)).toMatchObject({
+				name: "QWORK Cable Chain, 4 Pack",
+				qty: 2,
+				flag: ""
+			});
+		}
+	});
+
+	it("is marked when the quantity is another number", async () => {
+		const item = await read("2 x QWORK Cable Chain", "1");
+		expect(item).toMatchObject({ name: "2 x QWORK Cable Chain", qty: 1 });
+		expect(item.flag).not.toBe("");
+	});
+
+	it("leaves sizes and names alone", async () => {
+		for (const name of ["2 x 4 Lumber", "QTY 4 - Bearing Hats", "2 Stage Kit", "2x4 Tube"]) {
+			expect(await read(name, "3")).toMatchObject({ name, qty: 3, flag: "" });
+		}
 	});
 });

@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { tick, untrack } from "svelte";
+	import { enhance } from "$app/forms";
+	import type { SubmitFunction } from "@sveltejs/kit";
 	import { afterNavigate, goto } from "$app/navigation";
 	import OrderRow from "$lib/components/orders/OrderRow.svelte";
 	import PartResult from "$lib/components/orders/PartResult.svelte";
@@ -34,6 +36,22 @@
 			(g) => g.orders.length
 		)
 	);
+
+	let before = $state("");
+	const openBefore = $derived(before ? data.openDays.filter((day) => day < before).length : 0);
+	const openOrders = $derived(`${openBefore} ${openBefore === 1 ? "order" : "orders"}`);
+	const bulk = $derived(form && "bulk" in form ? form.bulk : "");
+
+	const arriveBefore: SubmitFunction = ({ cancel }) => {
+		if (!confirm(`Mark ${openOrders} as arrived? You can only undo this one order at a time.`)) {
+			cancel();
+			return;
+		}
+		return async ({ result, update }) => {
+			await update({ reset: false });
+			if (result.type === "success") before = "";
+		};
+	};
 
 	const clear = () => {
 		q = "";
@@ -167,5 +185,43 @@
 		<a class="btn btn-outline-primary" href="/orders?older=1" data-sveltekit-noscroll
 			>Show older orders</a
 		>
+	{/if}
+
+	{#if !searching && data.isAdmin && (data.openDays.length || bulk)}
+		<section class="card mt-4">
+			<div class="card-body">
+				<h2 class="h6">Mark old orders as arrived</h2>
+				<p class="text-body-secondary">
+					For orders that came long ago but never got a delivery update. Tracking numbers are kept.
+				</p>
+				<form
+					method="POST"
+					action="/orders?/arrivedBefore"
+					class="row g-2 align-items-end"
+					use:enhance={arriveBefore}
+				>
+					<div class="col-auto">
+						<label class="form-label" for="before">Ordered before</label>
+						<input
+							id="before"
+							name="before"
+							type="date"
+							class="form-control"
+							max={data.today}
+							required
+							bind:value={before}
+						/>
+					</div>
+					<div class="col-auto">
+						<button type="submit" class="btn btn-outline-primary" disabled={!openBefore}
+							>{before ? `Mark ${openOrders} as arrived` : "Mark as arrived"}</button
+						>
+					</div>
+				</form>
+				<div role="status">
+					{#if bulk}<p class="mt-3 mb-0">{bulk}</p>{/if}
+				</div>
+			</div>
+		</section>
 	{/if}
 </main>

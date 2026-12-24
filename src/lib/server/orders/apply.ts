@@ -159,6 +159,18 @@ async function planReadings(
 	return plans;
 }
 
+/**
+ * The order date a reading gives. A shipping update often prints the day it shipped instead, so its
+ * date only counts when an admin typed it.
+ */
+const givenDate = (ctx: Context, reading: Reading): string | null => {
+	if (reading.type === "order") return reading.orderDate;
+	const isTyped =
+		ctx.mode === "replace" &&
+		!startedFrom(ctx, reading).some((r) => r.orderDate === reading.orderDate);
+	return isTyped ? reading.orderDate : null;
+};
+
 /** Keeps a value that arrived since the order was loaded. */
 const ifBlank = (column: AnyColumn, value: string | number | null) =>
 	sql`coalesce(${column}, ${value})`;
@@ -411,7 +423,7 @@ async function writeOrder(ctx: Context, plan: Plan): Promise<Written> {
 		}
 	}
 	for (const [field, label] of fields) {
-		const value = reading[field];
+		const value = field === "orderDate" ? givenDate(ctx, reading) : reading[field];
 		if (!order || value == null || value === order[field]) continue;
 		if (order[field] === null) {
 			set[field] = replace ? value : ifBlank(orders[field], value);
@@ -587,7 +599,7 @@ async function writeOrder(ctx: Context, plan: Plan): Promise<Written> {
 					vendorId: vendor.id,
 					orderNumber: number,
 					orderKey: key,
-					orderDate: reading.orderDate,
+					orderDate: givenDate(ctx, reading),
 					poNumber: reading.poNumber ?? null,
 					status,
 					...(isOrder

@@ -115,13 +115,13 @@ describe("compareReading", () => {
 		).toEqual([]);
 	});
 
-	it("compares only the order date of a shipping update", () => {
+	it("finds nothing in a shipping update, whose date is often the day it shipped", () => {
 		expect(
 			compareReading(
 				order,
 				reading({ type: "shipping", orderDate: "2026-12-12", items: [NEO], totalCents: 1 })
 			)
-		).toEqual([{ field: "Order date", now: "Dec 11, 2026", next: "Dec 12, 2026" }]);
+		).toEqual([]);
 		expect(compareReading(order, reading({ type: "none", totalCents: 1 }))).toEqual([]);
 	});
 });

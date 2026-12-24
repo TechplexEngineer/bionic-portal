@@ -98,9 +98,12 @@ export const combineReadings = (a: Reading, b: Reading): Reading => {
 // No "this year" to compare with, so the year is always shown.
 const fullDate = (date: string) => shortDate(date, "0000-01-01");
 
-/** Where an email really disagrees with the order. Blanks on either side are not disagreements. */
+/**
+ * Where an email really disagrees with the order. Blanks on either side are not disagreements, and a
+ * shipping update never disagrees: its date is often the day it shipped, and it can list only a part.
+ */
 export const compareReading = (order: OrderSnapshot, reading: Reading): Change[] => {
-	if (reading.type === "none") return [];
+	if (reading.type !== "order") return [];
 	const changes: Change[] = [];
 	if (order.orderDate && reading.orderDate && order.orderDate !== reading.orderDate) {
 		changes.push({
@@ -109,7 +112,6 @@ export const compareReading = (order: OrderSnapshot, reading: Reading): Change[]
 			next: fullDate(reading.orderDate)
 		});
 	}
-	if (reading.type === "shipping") return changes;
 	changes.push(...compareItems(order.items, reading.items));
 	for (const [key, field] of MONEY_FIELDS) {
 		const [now, next] = [order[key], reading[key]];

@@ -52,6 +52,7 @@ const show = (over: object = {}, form: object | null = null) =>
 			hasOlder: false,
 			orders,
 			parts: FIXTURE_PARTS,
+			openDays: [],
 			...over
 		},
 		form
@@ -177,7 +178,14 @@ describe("orders page", () => {
 		);
 		const update = () =>
 			rerender({
-				data: { isAdmin: true, today: FIXTURE_TODAY, open: null, orders: after, parts: [] }
+				data: {
+					isAdmin: true,
+					today: FIXTURE_TODAY,
+					open: null,
+					orders: after,
+					parts: [],
+					openDays: []
+				}
 			} as never);
 		await finish({ result: { type: "success" }, update });
 		await vi.waitFor(() => expect(document.activeElement?.tagName).toBe("BUTTON"));
@@ -202,6 +210,31 @@ describe("orders page", () => {
 	it("shows a failed arrival on its order", () => {
 		show({ open: "o4" }, { orderId: "o4", message: "Already marked" });
 		expect(screen.getByRole("alert")).toHaveTextContent("Already marked");
+	});
+
+	it("counts the old orders it would mark as arrived, and asks before it does", async () => {
+		show({ openDays: ["2024-03-01", "2024-04-01"] });
+		const button = screen.getByRole("button", { name: "Mark as arrived" });
+		expect(button).toBeDisabled();
+		await fireEvent.input(screen.getByLabelText("Ordered before"), {
+			target: { value: "2024-04-01" }
+		});
+		expect(button).toHaveTextContent("Mark 1 order as arrived");
+		expect(button).toBeEnabled();
+
+		const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+		const cancel = vi.fn();
+		(sent.submit as unknown as (input: object) => unknown)({ cancel });
+		expect(ask).toHaveBeenCalledWith(expect.stringContaining("Mark 1 order as arrived?"));
+		expect(cancel).toHaveBeenCalledOnce();
+	});
+
+	it("offers that only to admins with open orders", () => {
+		for (const over of [{ isAdmin: false, openDays: ["2024-03-01"] }, { openDays: [] }]) {
+			show(over);
+			expect(screen.queryByLabelText("Ordered before")).toBeNull();
+			cleanup();
+		}
 	});
 
 	it("says when there are no orders", () => {

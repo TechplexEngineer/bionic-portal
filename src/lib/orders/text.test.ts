@@ -63,4 +63,6 @@ it("tells McMaster-Carr's own number from the purchase order", () => {
 		orderNumber: "TTB1234567-01",
 		poNumber: null
 	});
+	expect(vendorNumbers("The Thrifty Bot", "15579", "").orderNumber).toBe("TTB15579");
+	expect(vendorNumbers("AndyMark", "15579", "").orderNumber).toBe("15579");
 });

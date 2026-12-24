@@ -112,11 +112,24 @@ export const packSizes = (name: string): number[] =>
 		.map((m) => Number(m[1].replace(/,/g, "")))
 		.filter((n) => n > 1);
 
+/**
+ * The count some shops print before a name: "2 x Cable chain" is two of "Cable chain". A digit after
+ * the x makes it a size, like "2 x 4 lumber".
+ */
+export const leadingCount = (name: string): { qty: number; name: string } | null => {
+	const m = name.trim().match(/^([1-9]\d{0,2})\s*[x×]\s+([a-z].*)$/is);
+	return m && { qty: Number(m[1]), name: m[2] };
+};
+
 const isMcMaster = (text: string) => /mcmaster/i.test(text);
 
 /** McMaster-Carr adds a shipment to its number on packing lists: 7146841-01 is order 7146841. */
 export const withoutShipment = (vendor: string, number: string): string =>
 	isMcMaster(vendor) ? number.trim().replace(/^(\d{5,})-\d{1,2}$/, "$1") : number;
+
+/** The Thrifty Bot prints every order number with TTB before it, which the AI may leave out. */
+const withPrefix = (vendor: string, number: string): string =>
+	/thrifty\s*bot/i.test(vendor) && /^\d{4,7}$/.test(number) ? `TTB${number}` : number;
 
 /**
  * The order's own number and the purchase order, as read. McMaster-Carr's own numbers have no letters,
@@ -129,4 +142,7 @@ export const vendorNumbers = (
 ): { orderNumber: string; poNumber: string | null } =>
 	isMcMaster(vendor) && /[a-z]/i.test(orderNumber)
 		? { orderNumber: "", poNumber: poNumber || orderNumber }
-		: { orderNumber: withoutShipment(vendor, orderNumber), poNumber: poNumber || null };
+		: {
+				orderNumber: withPrefix(vendor, withoutShipment(vendor, orderNumber)),
+				poNumber: poNumber || null
+			};

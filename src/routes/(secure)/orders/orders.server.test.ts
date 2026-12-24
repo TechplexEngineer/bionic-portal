@@ -61,6 +61,7 @@ describe("orders access", () => {
 		["layout load", (e) => layoutLoad(e)],
 		["check", (e) => actions.check(e)],
 		["arrived", (e) => actions.arrived(e)],
+		["arrivedBefore", (e) => actions.arrivedBefore(e)],
 		["undoArrived", (e) => actions.undoArrived(e)]
 	];
 	it.each(calls)("refuses parents and signed-out visitors: %s", async (_, call) => {
@@ -80,6 +81,9 @@ describe("orders access", () => {
 			await expect(actions.undoArrived(event(role, { id: "Delivered" }))).rejects.toMatchObject({
 				status: 403
 			});
+			await expect(
+				actions.arrivedBefore(event(role, { before: "2026-01-01" }))
+			).rejects.toMatchObject({ status: 403 });
 			expect(syncOrders).not.toHaveBeenCalled();
 			expect(refreshParcels).not.toHaveBeenCalled();
 			expect(await statuses()).toEqual([
@@ -156,6 +160,68 @@ describe("arrived", () => {
 			["Placed", "Delivered", name, 1],
 			["Delivered", "Delivered", null, 0]
 		]);
+	});
+});
+
+describe("arrivedBefore", () => {
+	const add = (id: string, over: Partial<typeof table.orders.$inferInsert> = {}) =>
+		db.insert(table.orders).values({
+			id,
+			vendorId: "v",
+			status: "Shipped",
+			createdAt: NOW,
+			updatedAt: new Date(0),
+			...over
+		});
+
+	it("marks only open orders from before the day, tracked or not, and counts the same", async () => {
+		await add("old", { orderDate: "2024-03-01" });
+		await add("same day", { orderDate: "2024-04-01" });
+		await add("by email");
+		await add("no day");
+		await db.insert(table.orderParcels).values({
+			orderId: "old",
+			trackingNumber: "1Z1",
+			trackingKey: "1z1",
+			status: "in_transit",
+			createdAt: NOW
+		});
+		const [mail] = await db
+			.insert(table.orderEmails)
+			.values({
+				gmailId: "g",
+				fromAddress: "a@example.com",
+				subject: "s",
+				receivedAt: new Date("2024-03-31T17:00:00Z"),
+				bodyText: "",
+				createdAt: NOW
+			})
+			.returning();
+		await db
+			.insert(table.orderEmailLinks)
+			.values({ emailId: mail.id, orderId: "by email", did: "Created the order", applied: true });
+
+		const { openDays } = (await load(event("admin"))) as { openDays: string[] };
+		expect(openDays.filter((day) => day < "2024-04-01").sort()).toEqual([
+			"2024-03-01",
+			"2024-03-31"
+		]);
+		expect(await load(event("user"))).toMatchObject({ openDays: [] });
+
+		expect(await actions.arrivedBefore(event("admin", { before: "2024-04-01" }))).toEqual({
+			bulk: "Marked 2 orders as arrived."
+		});
+		const marked = (await db.select().from(table.orders)).filter((o) => o.arrivedBy);
+		expect(marked.map((o) => [o.id, o.status, o.version, o.updatedAt.getTime()])).toEqual([
+			["old", "Delivered", 1, 0],
+			["by email", "Delivered", 1, 0]
+		]);
+		expect(await db.select().from(table.orderParcels)).toMatchObject([{ status: "in_transit" }]);
+	});
+
+	it.each(["", "soon", "2999-01-01"])("refuses the date %j", async (before) => {
+		expect(await actions.arrivedBefore(event("admin", { before }))).toMatchObject({ status: 400 });
+		expect(await statuses()).toContainEqual(["Placed", "Placed", null, 0]);
 	});
 });
 

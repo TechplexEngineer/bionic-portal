@@ -192,3 +192,32 @@ it("drops a purchase order with the only email that named it", async () => {
 	await save(id, shipping({ orderNumber: "777777" }));
 	expect((await allOrders()).find((o) => o.orderNumber === "1963069")?.poNumber).toBeNull();
 });
+
+describe("the date of a shipping update", () => {
+	const placed = { orderDate: "2026-03-29" };
+	const shipped = { orderNumber: "1963069", orderDate: "2026-03-30" };
+	const dates = async () => (await allOrders()).map((o) => o.orderDate);
+
+	it("neither holds the email nor changes the order, also when saved again", async () => {
+		await receive("2026-03-29", order(placed));
+		const { id, held } = await receive("2026-03-30", shipping(shipped));
+		expect(held).toBe(false);
+		expect(await dates()).toEqual(["2026-03-29"]);
+		const parcels = [{ carrier: "UPS", trackingNumber: "1Z2" }];
+		expect(await save(id, shipping({ ...shipped, parcels }))).toMatchObject({ ok: true });
+		expect(await dates()).toEqual(["2026-03-29"]);
+	});
+
+	it("does not get in the way of the receipt that comes later", async () => {
+		await receive("2026-03-30", shipping(shipped));
+		expect(await dates()).toEqual([null]);
+		expect(await receive("2026-03-31", order(placed))).toMatchObject({ held: false });
+		expect(await dates()).toEqual(["2026-03-29"]);
+	});
+
+	it("counts when an admin types it", async () => {
+		const { id } = await receive("2026-03-30", shipping(shipped));
+		await save(id, shipping({ ...shipped, ...placed }));
+		expect(await dates()).toEqual(["2026-03-29"]);
+	});
+});
