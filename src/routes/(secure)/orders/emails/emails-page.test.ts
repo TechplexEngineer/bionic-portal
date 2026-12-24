@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen } from "@testing-library/svelte";
+import { cleanup, render, screen, within } from "@testing-library/svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import Page from "./+page.svelte";
 
@@ -25,6 +25,7 @@ const show = (over: object = {}) =>
 			hasOlder: true,
 			notice: null,
 			vendor: null,
+			status: null,
 			gmail: { connection: null },
 			...over
 		}
@@ -53,6 +54,28 @@ describe("emails page", () => {
 		unmount();
 		show({ vendor, toReview: [], unread: [], done: [], hasOlder: false });
 		expect(screen.getByText("No emails with AndyMark yet.")).toBeInTheDocument();
+	});
+
+	it("filters by status, and keeps to that status and vendor", () => {
+		const vendor = { id: "am", name: "AndyMark" };
+		const { unmount } = show({ vendor, status: "Not an order", toReview: [], unread: [] });
+		const nav = within(screen.getByRole("navigation", { name: "Filter by status" }));
+		expect(nav.getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
+			["All", "/orders/emails?vendor=am"],
+			["Read", "/orders/emails?vendor=am&status=Read"],
+			["Corrected", "/orders/emails?vendor=am&status=Corrected"],
+			["Reviewed", "/orders/emails?vendor=am&status=Reviewed"],
+			["Not an order", "/orders/emails?vendor=am&status=Not+an+order"]
+		]);
+		expect(nav.getByRole("link", { current: "page" })).toHaveTextContent("Not an order");
+		expect(screen.getByRole("link", { name: "Show older emails" })).toHaveAttribute(
+			"href",
+			"/orders/emails?older=1&vendor=am&status=Not+an+order"
+		);
+		unmount();
+		show({ status: "Corrected", toReview: [], unread: [], done: [], hasOlder: false });
+		expect(screen.getByText("No emails with this status.")).toBeInTheDocument();
+		expect(screen.getByRole("link", { name: "All" })).toHaveAttribute("href", "/orders/emails");
 	});
 
 	it("offers to connect Gmail only when that is needed, without client-side navigation", () => {

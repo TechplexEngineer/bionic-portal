@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { shortDate } from "$lib/orders/format";
-	import { EMAIL_BADGES } from "$lib/orders/review";
+	import { DONE_STATUSES, EMAIL_BADGES, type DoneStatus } from "$lib/orders/review";
 	import type { PageProps } from "./$types";
 
 	let { data }: PageProps = $props();
@@ -12,9 +12,14 @@
 			{ title: "Done", emails: data.done }
 		].filter((g) => g.emails.length)
 	);
-	const olderHref = $derived(
-		"/orders/emails?older=1" + (data.vendor ? `&vendor=${encodeURIComponent(data.vendor.id)}` : "")
-	);
+	const listHref = (status: DoneStatus | null, older = false) => {
+		const query = new URLSearchParams({
+			...(older && { older: "1" }),
+			...(data.vendor && { vendor: data.vendor.id }),
+			...(status && { status })
+		}).toString();
+		return "/orders/emails" + (query && `?${query}`);
+	};
 	const connection = $derived(data.gmail?.connection);
 </script>
 
@@ -48,6 +53,20 @@
 		<h1 class="brand-type h3 mb-4">Emails with {data.vendor.name}</h1>
 	{/if}
 
+	{#if data.status || groups.length}
+		<nav class="nav nav-pills gap-1 mb-4" aria-label="Filter by status">
+			{#each [null, ...DONE_STATUSES] as status (status)}
+				{@const on = status === data.status}
+				<a
+					class={["nav-link", on && "active"]}
+					aria-current={on ? "page" : undefined}
+					href={listHref(status)}
+					data-sveltekit-noscroll>{status ?? "All"}</a
+				>
+			{/each}
+		</nav>
+	{/if}
+
 	{#each groups as group (group.title)}
 		<section class="card mb-4">
 			<h2 class="card-header brand-type h5 mb-0 py-3">{group.title}</h2>
@@ -78,12 +97,17 @@
 		</section>
 	{:else}
 		<p class="text-body-secondary">
-			{data.vendor ? `No emails with ${data.vendor.name} yet.` : "No order emails yet."}
+			{data.status
+				? "No emails with this status."
+				: data.vendor
+					? `No emails with ${data.vendor.name} yet.`
+					: "No order emails yet."}
 		</p>
 	{/each}
 
 	{#if data.hasOlder}
-		<a class="btn btn-outline-primary" href={olderHref} data-sveltekit-noscroll>Show older emails</a
+		<a class="btn btn-outline-primary" href={listHref(data.status, true)} data-sveltekit-noscroll
+			>Show older emails</a
 		>
 	{/if}
 	{#if connection && !connection.needsReconnect}

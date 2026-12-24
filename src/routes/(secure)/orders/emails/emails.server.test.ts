@@ -142,6 +142,49 @@ describe("the list", () => {
 	});
 });
 
+describe("emails of one status", () => {
+	it("finds them past the newest 100, and ignores a status that can't be filtered by", async () => {
+		const add = (id: string, status: string, receivedAt: Date) =>
+			db.insert(table.orderEmails).values({
+				id,
+				gmailId: id,
+				fromAddress: "a@example.com",
+				subject: "Receipt",
+				receivedAt,
+				bodyText: "",
+				status,
+				createdAt: AT
+			});
+		await add("fixed", "Corrected", new Date("2025-01-01T15:00:00Z"));
+		await add("junk", "Not an order", AT);
+		for (let n = 0; n < 100; n++) await add(`r${n}`, "Read", AT);
+		const get = async (query: string) =>
+			(await loadList(event("user", { path: `/orders/emails${query}` }))) as {
+				status: string | null;
+				toReview: { id: string }[];
+				done: { id: string }[];
+				hasOlder: boolean;
+			};
+		expect((await get("")).done.map((e) => e.id)).not.toContain("fixed");
+		expect(await get("?status=Corrected")).toMatchObject({
+			status: "Corrected",
+			toReview: [],
+			unread: [],
+			done: [{ id: "fixed" }],
+			hasOlder: false
+		});
+		expect((await get("?status=Not+an+order")).done.map((e) => e.id)).toEqual(["junk"]);
+		const read = await get("?status=Read");
+		expect(read.done).toHaveLength(100);
+		expect(read.hasOlder).toBe(true);
+		expect((await get("?status=Read&older=1")).done).toHaveLength(101);
+		expect(await get("?status=toString")).toMatchObject({
+			status: null,
+			toReview: [{ id: "e1" }]
+		});
+	});
+});
+
 describe("one vendor's emails", () => {
 	it("lists only that vendor's, for everyone who may see orders", async () => {
 		await db

@@ -15,7 +15,7 @@ import {
 	type OrderSnapshot
 } from "$lib/orders/compare";
 import { formatCents, localDate } from "$lib/orders/format";
-import { toDraft, visibleDraft } from "$lib/orders/review";
+import { toDraft, visibleDraft, type DoneStatus } from "$lib/orders/review";
 import { orderKey } from "$lib/orders/text";
 import type { EmailStatus, Reading } from "$lib/orders/types";
 import {
@@ -80,22 +80,36 @@ const toRow = ({
 	day: localDate(receivedAt)
 });
 
-/** Every email that waits, and the latest finished ones; `older` adds the rest of those. */
+/**
+ * Every email that waits, and the latest finished ones; `older` adds the rest of those. With a
+ * `status`, only the finished emails that have it.
+ */
 export async function loadEmails(
 	db: DbInstance,
-	{ older = false, vendorId }: { older?: boolean; vendorId?: string } = {}
+	{
+		older = false,
+		vendorId,
+		status
+	}: { older?: boolean; vendorId?: string; status?: DoneStatus } = {}
 ): Promise<{ toReview: EmailRow[]; unread: EmailRow[]; done: EmailRow[]; hasOlder: boolean }> {
 	const ofVendor = vendorId === undefined ? undefined : await emailsOfVendor(db, vendorId);
 	const newestFirst = [desc(orderEmails.receivedAt), desc(orderEmails.id)];
-	const waiting = await db
-		.select(rowColumns)
-		.from(orderEmails)
-		.where(and(inArray(orderEmails.status, WAITING), ofVendor))
-		.orderBy(...newestFirst);
+	const waiting = status
+		? []
+		: await db
+				.select(rowColumns)
+				.from(orderEmails)
+				.where(and(inArray(orderEmails.status, WAITING), ofVendor))
+				.orderBy(...newestFirst);
 	const finished = db
 		.select(rowColumns)
 		.from(orderEmails)
-		.where(and(notInArray(orderEmails.status, WAITING), ofVendor))
+		.where(
+			and(
+				status ? eq(orderEmails.status, status) : notInArray(orderEmails.status, WAITING),
+				ofVendor
+			)
+		)
 		.orderBy(...newestFirst);
 	const done = older ? await finished : await finished.limit(DONE_SHOWN + 1);
 	return {

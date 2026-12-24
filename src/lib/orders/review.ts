@@ -12,6 +12,15 @@ export const EMAIL_BADGES: Record<EmailStatus, string> = {
 	"Not an order": "text-bg-secondary"
 };
 
+/** What an email can end as, in the order the filter offers them. */
+export const DONE_STATUSES = [
+	"Read",
+	"Corrected",
+	"Reviewed",
+	"Not an order"
+] as const satisfies EmailStatus[];
+export type DoneStatus = (typeof DONE_STATUSES)[number];
+
 export const TYPE_LABELS: Record<Reading["type"], string> = {
 	order: "An order or receipt",
 	shipping: "A shipping update",
