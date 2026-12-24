@@ -27,7 +27,9 @@
     }
   ],
   "build": {
-    "command": "npm run build && npx wrangler d1 migrations apply bionic_portal_db --remote"
+    // Only Cloudflare's builds of main migrate production. Branch and local builds
+    // skip it; use `npm run db:migrate:prod` to migrate by hand.
+    "command": "npm run build && if [ \"$WORKERS_CI_BRANCH\" = main ]; then npx wrangler d1 migrations apply bionic_portal_db --remote; else echo 'Not a main build: skipping production migrations'; fi"
   },
   "r2_buckets": [
     {
