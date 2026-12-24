@@ -164,7 +164,15 @@
 
 			<div class="col-lg-8">
 				<section class="card">
-					<h2 class="card-header brand-type h5 mb-0 py-3">{cur.name}</h2>
+					<div
+						class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2 py-3"
+					>
+						<h2 class="brand-type h5 mb-0">{cur.name}</h2>
+						<a
+							class="btn btn-outline-primary btn-sm"
+							href="/orders/emails?vendor={encodeURIComponent(cur.id)}">See all emails</a
+						>
+					</div>
 					<div class="card-body">
 						{#if !data.isAdmin}
 							<dl class="mb-0">

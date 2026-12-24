@@ -1,6 +1,7 @@
+import { error } from "@sveltejs/kit";
 import { eq } from "drizzle-orm";
 import { today } from "$lib/orders/format";
-import { orderEmails } from "$lib/server/db/schema";
+import { orderEmails, orderVendors } from "$lib/server/db/schema";
 import { requireOrdersUser } from "$lib/server/orders/access";
 import { getConnection } from "$lib/server/orders/gmail";
 import { loadEmails } from "$lib/server/orders/review";
@@ -19,7 +20,15 @@ export const load = (async ({ locals, url }) => {
 	const { db } = locals;
 	const isAdmin = requireOrdersUser(locals).role === "admin";
 	const older = url.searchParams.get("older") === "1";
-	const emails = await loadEmails(db, { older });
+	const vendorId = url.searchParams.get("vendor");
+	const [vendor = null] = vendorId
+		? await db
+				.select({ id: orderVendors.id, name: orderVendors.name })
+				.from(orderVendors)
+				.where(eq(orderVendors.id, vendorId))
+		: [];
+	if (vendorId && !vendor) error(404, "This vendor no longer exists.");
+	const emails = await loadEmails(db, { older, vendorId: vendor?.id });
 
 	let notice: { ok: boolean; text: string } | null = null;
 	const outcome = url.searchParams.get("gmail") ?? "";
@@ -43,6 +52,7 @@ export const load = (async ({ locals, url }) => {
 	}
 	return {
 		...emails,
+		vendor,
 		today: today(),
 		notice,
 		gmail: isAdmin ? { connection: await getConnection(db) } : null

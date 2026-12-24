@@ -30,6 +30,7 @@ import { inChunks } from "./batch";
 import { needsOrder, settleVendor } from "./doubts";
 import { emailsOf } from "./parcels";
 import { findOrder, loadOrder, vendorOf, type OrderWithParts } from "./store";
+import { emailsOfVendor } from "./vendors";
 import {
 	BODY_ONLY,
 	CLAIM_MS,
@@ -82,18 +83,19 @@ const toRow = ({
 /** Every email that waits, and the latest finished ones; `older` adds the rest of those. */
 export async function loadEmails(
 	db: DbInstance,
-	{ older = false }: { older?: boolean } = {}
+	{ older = false, vendorId }: { older?: boolean; vendorId?: string } = {}
 ): Promise<{ toReview: EmailRow[]; unread: EmailRow[]; done: EmailRow[]; hasOlder: boolean }> {
+	const ofVendor = vendorId === undefined ? undefined : await emailsOfVendor(db, vendorId);
 	const newestFirst = [desc(orderEmails.receivedAt), desc(orderEmails.id)];
 	const waiting = await db
 		.select(rowColumns)
 		.from(orderEmails)
-		.where(inArray(orderEmails.status, WAITING))
+		.where(and(inArray(orderEmails.status, WAITING), ofVendor))
 		.orderBy(...newestFirst);
 	const finished = db
 		.select(rowColumns)
 		.from(orderEmails)
-		.where(notInArray(orderEmails.status, WAITING))
+		.where(and(notInArray(orderEmails.status, WAITING), ofVendor))
 		.orderBy(...newestFirst);
 	const done = older ? await finished : await finished.limit(DONE_SHOWN + 1);
 	return {

@@ -650,6 +650,42 @@ describe("loading", () => {
 		expect([all.done.length, all.hasOlder]).toEqual([101, false]);
 	});
 
+	it("lists one vendor's emails, also those known only by their sender or reading", async () => {
+		await db.insert(table.orderVendors).values(
+			["AndyMark", "REV"].map((name) => ({
+				id: name,
+				name,
+				nameKey: name.toLowerCase(),
+				emailSources: `${name.toLowerCase()}.com`,
+				createdAt: new Date()
+			}))
+		);
+		const add = async (
+			status: EmailStatus,
+			fromAddress: string,
+			vendorId: string | null,
+			read = NONE
+		) => {
+			const id = await addEmail(status, [read]);
+			await db
+				.update(table.orderEmails)
+				.set({ fromAddress, vendorId })
+				.where(eq(table.orderEmails.id, id));
+			return id;
+		};
+		const stored = await add("Read", "shop@example.com", "AndyMark");
+		const bySender = await add("New", "Sales <a@andymark.com>", null);
+		const byReading = await add("Needs review", "shop@example.com", null, reading());
+		await add("Read", "a@andymark.com", "REV");
+		await add("New", "a@rev.com", null);
+		await add("Read", "shop@example.com", null);
+		const list = await loadEmails(db, { vendorId: "AndyMark" });
+		expect(list.done.map((e) => e.id)).toEqual([stored]);
+		expect(list.unread.map((e) => e.id)).toEqual([bySender]);
+		expect(list.toReview.map((e) => e.id)).toEqual([byReading]);
+		expect(list.hasOlder).toBe(false);
+	});
+
 	it("finds linked and waiting emails about the same order, and no others", async () => {
 		const first = await addRead([reading()]);
 		const waiting = await addEmail("Needs review", [{ ...shorted, orderNumber: "#s1" }]);

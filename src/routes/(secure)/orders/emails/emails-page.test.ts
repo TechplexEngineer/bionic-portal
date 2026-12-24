@@ -24,6 +24,7 @@ const show = (over: object = {}) =>
 			done: [row("3", "Read")],
 			hasOlder: true,
 			notice: null,
+			vendor: null,
 			gmail: { connection: null },
 			...over
 		}
@@ -40,6 +41,18 @@ describe("emails page", () => {
 			"/orders/emails/1"
 		);
 		expect(screen.getByRole("link", { name: "Show older emails" })).toBeInTheDocument();
+	});
+
+	it("says whose emails these are, and keeps to that vendor for older ones", () => {
+		const vendor = { id: "a&b", name: "AndyMark" };
+		const { unmount } = show({ vendor });
+		expect(screen.getByRole("heading", { level: 1, name: "Emails with AndyMark" })).toBeVisible();
+		const href = (name: string) => screen.getByRole("link", { name }).getAttribute("href");
+		expect(href("Back to AndyMark")).toBe("/orders/vendors?id=a%26b");
+		expect(href("Show older emails")).toBe("/orders/emails?older=1&vendor=a%26b");
+		unmount();
+		show({ vendor, toReview: [], unread: [], done: [], hasOlder: false });
+		expect(screen.getByText("No emails with AndyMark yet.")).toBeInTheDocument();
 	});
 
 	it("offers to connect Gmail only when that is needed, without client-side navigation", () => {
